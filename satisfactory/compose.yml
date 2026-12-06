@@ -1,0 +1,36 @@
+name: satisfactory
+
+# Calculateur d'usines Satisfactory (partie « Piedtole »).
+# Code : MaKSiiMe/satisfactory-calc (privé). Image publique ghcr, tag épinglé : pour
+# déployer une nouvelle version, changer le tag ici par PR.
+#
+# Accès réservé aux joueurs : le site exige une clé (variable Portainer SATISFACTORY_CLE,
+# 16 caractères minimum). Premier accès : https://<hôte>:8443/?cle=<clé>, le navigateur
+# garde ensuite un cookie. Exposé par Tailscale Funnel sur le port 8443 (le 443 sert
+# VoxelPlace) vers 127.0.0.1:8090 :
+#   sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8090
+#
+# La progression partagée (une save lue dans le navigateur, quelques Ko) est dans le
+# volume satisfactory_data.
+
+services:
+  satisfactory-calc:
+    image: ghcr.io/maksiime/satisfactory-calc:sha-05832b9
+    container_name: satisfactory-calc
+    restart: unless-stopped
+    labels:
+      homelab.config-rev: "1"   # à incrémenter quand SATISFACTORY_CLE change
+    environment:
+      CLE: ${SATISFACTORY_CLE:?variable Portainer SATISFACTORY_CLE manquante}
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - satisfactory_data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+
+volumes:
+  satisfactory_data:
