@@ -76,7 +76,10 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s   # le monde est sauvegardé au SIGTERM
     labels:
-      mc-router.default: "true"   # toute adresse (celle de playit) mène ici
+      # mc-router ignore un conteneur sans mc-router.host, même avec default (README de mc-router) :
+      # « mc-router » est le nom utilisé par la sonde Kuma ; default : toute autre adresse (playit) mène ici.
+      mc-router.host: mc-router
+      mc-router.default: "true"
       mc-router.network: voxelplace_default
       homelab.config-rev: "1"     # à incrémenter quand MC_RCON_PASSWORD change
     environment:
