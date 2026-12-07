@@ -8,6 +8,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `metrics/` | `metrics` | Prometheus, Alertmanager, Grafana, node_exporter, cAdvisor, smartctl_exporter |
 | `satisfactory/` | `satisfactory` | Calculateur d'usines Satisfactory (image ghcr, code dans `MaKSiiMe/satisfactory-calc`), accès par clé via Tailscale Funnel :8443 |
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) et MLflow (suivi des entraînements) |
+| `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -59,3 +60,32 @@ Déployer une nouvelle version du collecteur : changer le tag `sha-…` de l'ima
 ## Stack `satisfactory`
 
 Site pour les 4 joueurs de la partie Satisfactory. Variable Portainer : `SATISFACTORY_CLE` (clé d'accès, 16 caractères minimum ; incrémenter `homelab.config-rev` après l'avoir changée). Publié sur Internet par Tailscale Funnel au port 8443 (`sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8090`) ; le port 443 du Funnel est celui de VoxelPlace. Retirer : `sudo tailscale funnel --https=8443 off`.
+
+## Stack `minecraft`
+
+Serveur Paper du pont VoxelPlace (plugin relié à `voxelplace-api` sur le réseau `voxelplace_default`), joint par le tunnel playit : `playitd` (systemd, hôte) → `127.0.0.1:25565` → `mc-router` → `minecraft-paper:25565`. Paper ne publie aucun port. **Il n'est plus joignable par Tailscale sur `:25565`**, seulement par playit.
+
+**Variable Portainer** : `MC_RCON_PASSWORD` (incrémenter `homelab.config-rev` de `paper` après l'avoir changée). Le monde est dans le volume externe `minecraft-server_mc_data`, créé par l'ancienne stack de l'éditeur web : supprimer la stack ne le supprime pas.
+
+### Mise en veille (mc-router, vérifié dans le code v1.57.2)
+- Arrêt (`docker stop`, 60 s pour sauvegarder le monde) **10 min après le départ du dernier joueur**. Le compte à rebours part aussi quand le serveur démarre sans joueur (démarrage de mc-router, redéploiement, reboot) : un serveur réveillé pour rien se rendort.
+- **Démarrage à la connexion d'un joueur** (environ 1 min 30). Un client 1.13+ reste sur « Connexion… » jusqu'à 150 s puis entre directement ; sinon il est déconnecté avec « Démarrage du serveur (~1 min 30)… » et se reconnecte.
+- **Un simple ping de statut ne réveille pas** : la liste des serveurs du client ou la sonde Kuma voient « serveur en veille », puis « démarrage en cours » pendant le réveil. Ces pings ne repoussent pas non plus la mise en veille (`AUTO_SCALE_STATUS_RESETS_DOWN_TIMER` vaut `false` par défaut).
+- `restart: unless-stopped` : un serveur endormi **reste endormi après un reboot**, alors que `always` le redémarrerait.
+- **Redéploiement** : Portainer redéploie toutes les stacks Git à chaque nouveau commit de `main`, quel que soit le dossier modifié (`docker compose up -d`). Il est probable que chaque fusion réveille Paper environ 11 min 30, le temps qu'il se rendorme. Ce point est à confirmer au premier test.
+- Les commandes `RCON_CMDS_STARTUP` sont rejouées à chaque réveil. Elles ne font que remettre une valeur fixe, donc les rejouer est sans effet. Depuis 1.21.11, les règles s'appellent `advance_time` et `advance_weather`.
+
+### Accès de mc-router à Docker : `mc-socket-proxy`
+mc-router ne voit pas le socket Docker : il passe par un proxy dédié (`wollomatic/socket-proxy`) sur un réseau `internal`, qui n'accepte que lui (`SP_ALLOWFROM`) et filtre chaque méthode HTTP par une liste de chemins.
+
+- **Ce que mc-router peut faire** : lister et **inspecter tous les conteneurs de l'hôte, variables d'environnement comprises** (donc les secrets passés en variables aux autres stacks), suivre les événements Docker, et **démarrer ou arrêter n'importe quel conteneur**. Le proxy filtre par chemin, pas par conteneur.
+- **Ce qu'il ne peut pas faire** : créer, exécuter (`exec`), supprimer, tuer ou modifier un conteneur, ni toucher aux images, aux volumes ou aux réseaux.
+- **Pourquoi pas le proxy Tecnativa**, celui de `monitoring` : ses options `ALLOW_START` et `ALLOW_STOP` exigent `POST=1`, et avec `CONTAINERS=1` (nécessaire pour lister les conteneurs), tout POST sous `/containers` passe, y compris `create` et `exec`. Cela revient à un accès root à l'hôte. Le proxy de `monitoring` reste en lecture seule et n'est pas partagé.
+- `user: "65534:989"` : 989 est le GID du groupe `docker` de l'hôte (`getent group docker`). À mettre à jour s'il change.
+
+### Supervision
+- Kuma : une sonde GameDig Minecraft sur `mc-router:25565`, qui répond « en veille » sans réveiller le serveur, et deux sondes docker, `mc-router` et `mc-socket-proxy`.
+- Pas de sonde docker sur `minecraft-paper` : il est arrêté pendant la veille.
+
+### Limites connues
+- **Pixel posé en jeu pendant le redessin qui suit un réveil.** Au réveil, le plugin recharge toute la fenêtre de la toile depuis l'API (`requestGridRefresh()`) : les pixels posés sur le site pendant la veille apparaissent bien en jeu. Mais un pixel posé en jeu pendant ce redessin peut être écrasé visuellement par l'instantané. Il reste bien enregistré côté site ; seul l'affichage en jeu est faux jusqu'à sa prochaine mise à jour. Correctif prévu côté VoxelPlace.
