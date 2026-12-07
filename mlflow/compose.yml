@@ -1,0 +1,56 @@
+name: mlflow
+
+# MLflow : suivi des expériences ML (entraînements SN44 lancés sur le Legion, essais depuis le WSL).
+# http://100.124.153.20:5050, Tailscale uniquement, sans authentification. Côté client :
+#   MLFLOW_TRACKING_URI=http://100.124.153.20:5050   (exemple complet : README, « Stack mlflow »)
+#
+# Métadonnées en SQLite et artefacts dans le volume externe mlflow_data (repris de l'ancien
+# service sn44-mlflow, volume sn44_sn44_mlflow) ; les clients envoient et lisent leurs artefacts
+# par HTTP (--serve-artifacts), aucun partage de fichiers. Le port 5000 est pris par Trackmania
+# (XML-RPC sur 127.0.0.1) : 5050, comme avant le déménagement, aucun client à modifier.
+#
+# Pas de --expose-prometheus : il exige prometheus_flask_exporter, absent de l'image officielle
+# (le serveur ne démarrerait pas). Mémoire et CPU sont suivis par cAdvisor.
+
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    container_name: mlflow
+    restart: unless-stopped
+    environment:
+      # Le job runner (fonctions GenAI : juges, optimisation de prompts) lance 8 consommateurs
+      # huey à ~280 Mo chacun (~2,3 Go) ; inutile ici.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5050
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --artifacts-destination=/mlflow/artifacts
+      - --serve-artifacts
+      # En-têtes Host acceptés (protection contre le DNS rebinding) : accès Tailscale et
+      # healthcheck local. Jamais « * » ni --disable-security-middleware.
+      - --allowed-hosts=100.124.153.20:5050,localhost:5050
+      # L'interface web envoie des POST avec cet Origin : sans lui, 403 (« Request error »).
+      - --cors-allowed-origins=http://100.124.153.20:5050
+    ports:
+      - "100.124.153.20:5050:5050"
+    volumes:
+      - mlflow_data:/mlflow
+    healthcheck:
+      # Ni curl ni wget dans l'image : Python. Host envoyé : localhost:5050 (autorisé ci-dessus).
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:5050/health', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    # Pic mesuré à 744 Mio sous sn44 (limite 768m) : 1g au départ, valeur finale après mesure.
+    mem_limit: 1g
+    memswap_limit: 1g
+
+volumes:
+  mlflow_data:
+    name: mlflow_data
+    external: true   # créé et rempli à la bascule depuis sn44_sn44_mlflow (README)
