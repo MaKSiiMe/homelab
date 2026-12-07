@@ -1,0 +1,125 @@
+name: minecraft
+
+# Serveur Minecraft Paper de VoxelPlace, mis en veille par mc-router (voir README, « Stack minecraft »).
+#
+#   playit (systemd, hôte) -> 127.0.0.1:25565 -> mc-router -> minecraft-paper:25565
+#
+# - Arrêt après 10 min sans joueur, démarrage à la connexion d'un joueur. Un simple ping de statut
+#   (liste des serveurs, sonde Kuma) ne réveille pas : mc-router répond lui-même « en veille ».
+# - mc-router pilote Docker par mc-socket-proxy (liste blanche par méthode et par chemin) : lister et
+#   inspecter les conteneurs, les démarrer et les arrêter, rien d'autre.
+# - Le monde est dans le volume externe minecraft-server_mc_data (créé par l'ancienne stack).
+# - Variable Portainer : MC_RCON_PASSWORD.
+
+services:
+  mc-router:
+    image: itzg/mc-router:1.57.2
+    container_name: mc-router
+    restart: unless-stopped
+    environment:
+      IN_DOCKER: "true"
+      DOCKER_SOCKET: tcp://mc-socket-proxy:2375
+      AUTO_SCALE_UP: "true"
+      AUTO_SCALE_DOWN: "true"
+      AUTO_SCALE_DOWN_AFTER: 10m
+      AUTO_SCALE_ASLEEP_MOTD: "VoxelPlace : serveur en veille, connecte-toi pour le réveiller"
+      AUTO_SCALE_LOADING_MOTD: "VoxelPlace : démarrage en cours (~1 min 30)"
+      AUTO_SCALE_WAKE_KICK_MESSAGE: "Démarrage du serveur (~1 min 30), reconnecte-toi dans un instant"
+      # Client 1.13+ : la connexion est tenue jusqu'à 150 s puis relayée au serveur prêt (sinon : le message ci-dessus).
+      AUTO_SCALE_WAKE_HOLD: 150s
+    ports:
+      - "127.0.0.1:25565:25565"   # tunnel playit uniquement
+    networks: [voxelplace, mc_socket]
+    depends_on: [mc-socket-proxy]   # surtout pas paper : chaque démarrage du routeur le réveillerait
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  # Proxy dédié à mc-router. Le socket-proxy de la stack monitoring (lecture seule) n'est pas élargi.
+  # Tecnativa ne convient pas : ALLOW_START/ALLOW_STOP exigent POST=1, et avec CONTAINERS=1 tout POST
+  # sous /containers (create, exec…) passe. Ici, chaque méthode a sa liste de chemins (regex ancrées).
+  mc-socket-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: mc-socket-proxy
+    restart: unless-stopped
+    user: "65534:989"   # nobody, groupe docker de l'hôte (getent group docker)
+    environment:
+      SP_LISTENIP: 0.0.0.0
+      SP_ALLOWFROM: mc-router
+      SP_ALLOW_HEAD: '(/v1\.[0-9]+)?/_ping'
+      SP_ALLOW_GET: '(/v1\.[0-9]+)?/(_ping|version|events|containers/json|containers/[a-zA-Z0-9_.-]+/json)'
+      SP_ALLOW_POST: '/v1\.[0-9]+/containers/[a-zA-Z0-9_.-]+/(start|stop)'
+      SP_ALLOWHEALTHCHECK: "true"
+      SP_WATCHDOGINTERVAL: "3600"
+      SP_STOPONWATCHDOG: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [mc_socket]
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 60s
+      timeout: 5s
+      retries: 2
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    memswap_limit: 32m
+
+  paper:
+    # Image exacte d'avant la migration (latest du 17/11) ; changer par PR.
+    image: itzg/minecraft-server:java25@sha256:b42d19bcda4673fedf1ae14a94e729708275c00777be95d5a6e27c11847f7d64
+    container_name: minecraft-paper   # nom attendu par VoxelPlace (setup-bridge-token.sh)
+    # unless-stopped : arrêté par mc-router, il reste arrêté après un reboot (always le redémarrerait).
+    restart: unless-stopped
+    stop_grace_period: 60s   # le monde est sauvegardé au SIGTERM
+    labels:
+      mc-router.default: "true"   # toute adresse (celle de playit) mène ici
+      mc-router.network: voxelplace_default
+      homelab.config-rev: "1"     # à incrémenter quand MC_RCON_PASSWORD change
+    environment:
+      EULA: "TRUE"
+      TYPE: PAPER
+      VERSION: "1.21.11"
+      MEMORY: 2G
+      USE_AIKAR_FLAGS: "true"
+      GAMEMODE: creative
+      FORCE_GAMEMODE: "true"
+      ALLOW_FLIGHT: "true"
+      ALLOW_NETHER: "false"
+      LEVEL_TYPE: flat
+      GENERATOR_SETTINGS: '{"layers":[],"biome":"minecraft:the_void"}'
+      ENABLE_RCON: "true"
+      RCON_PASSWORD: ${MC_RCON_PASSWORD:?variable Portainer MC_RCON_PASSWORD manquante}
+      # Rejouées à chaque démarrage, donc à chaque réveil : idempotentes. Noms des règles depuis 1.21.11
+      # (doDaylightCycle et doWeatherCycle échouaient : « Incorrect argument for command »).
+      RCON_CMDS_STARTUP: |-
+        gamerule advance_time false
+        gamerule advance_weather false
+        time set day
+    volumes:
+      - mc_data:/data
+    networks:
+      voxelplace:
+        aliases: [mc-server]
+    healthcheck:
+      test: ["CMD-SHELL", "mc-health"]
+      interval: 30s
+      start_period: 120s
+      retries: 2
+    mem_limit: 3g
+    memswap_limit: 3g
+
+volumes:
+  mc_data:
+    name: minecraft-server_mc_data
+    external: true
+
+networks:
+  mc_socket:
+    internal: true      # le proxy n'a aucun accès à l'extérieur
+  voxelplace:
+    name: voxelplace_default
+    external: true
