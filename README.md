@@ -7,8 +7,9 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `monitoring/` | `monitoring` | Uptime Kuma, Dozzle, socket-proxy Docker en lecture seule |
 | `metrics/` | `metrics` | Prometheus, Alertmanager, Grafana, node_exporter, cAdvisor, smartctl_exporter |
 | `satisfactory/` | `satisfactory` | Calculateur d'usines Satisfactory (image ghcr, code dans `MaKSiiMe/satisfactory-calc`), accès par clé via Tailscale Funnel :8443 |
-| `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) et MLflow (suivi des entraînements) |
+| `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
+| `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -55,7 +56,38 @@ Collecteur 24/7 des données publiques de Score pour le minage du subnet 44 : il
 
 Déployer une nouvelle version du collecteur : changer le tag `sha-…` de l'image dans `sn44/compose.yml` par PR. Les alertes portant `projet="sn44"` partent sur le webhook `SN44_DISCORD_WEBHOOK_URL` (route dédiée dans Alertmanager).
 
-**MLflow** (`sn44-mlflow`) : suivi des entraînements lancés depuis le Legion, sur `http://100.124.153.20:5050` (Tailscale uniquement, sans authentification). Côté client : `MLFLOW_TRACKING_URI=http://100.124.153.20:5050`. Métadonnées (SQLite) et artefacts (~10 Mo par run) dans le volume `sn44_mlflow`. Le job runner de MLflow 3 est désactivé (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) : il ajoutait ~2,3 Go de RAM pour des fonctions GenAI inutiles ici.
+**MLflow** : voir la stack `mlflow`, à la même adresse (`http://100.124.153.20:5050`).
+
+## Stack `mlflow`
+
+Suivi des expériences ML : entraînements SN44 lancés sur le Legion, essais depuis le WSL. Adresse `http://100.124.153.20:5050`, par Tailscale uniquement, sans authentification. Une seule instance (1 worker), métadonnées en SQLite et artefacts dans le volume externe `mlflow_data`. Les clients envoient et lisent leurs artefacts par HTTP (`--serve-artifacts`), sans partage de fichiers. Avant le 07/12, c'était le service `sn44-mlflow` de la stack `sn44`, sur le même port ; ses données ont été copiées depuis le volume `sn44_sn44_mlflow`.
+
+- **Sécurité** :
+  - `--allowed-hosts=100.124.153.20:5050,localhost:5050` : seul l'accès Tailscale et le healthcheck local sont acceptés. Tout autre en-tête `Host` est refusé, ce qui protège du DNS rebinding.
+  - `--cors-allowed-origins=http://100.124.153.20:5050` : nécessaire aux POST de l'interface web.
+  - Jamais de `*`, ni de `--disable-security-middleware`.
+  - Si l'adresse change (nom MagicDNS par exemple), mettre à jour les deux listes.
+- **Healthcheck** : `/health`, interrogé en Python parce que l'image n'a ni curl ni wget. Kuma surveille la même URL.
+- **Pas de métriques Prometheus** : `--expose-prometheus` exige `prometheus_flask_exporter`, absent de l'image officielle, et le serveur ne démarrerait pas. Il faudrait une image maison. cAdvisor suit la mémoire et le CPU du conteneur.
+- **Job runner désactivé** (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) : il ajoutait environ 2,3 Go de RAM pour des fonctions GenAI inutiles ici.
+- **Mettre à jour MLflow** : changer le tag de l'image par PR, et mettre le client à la même version.
+
+**Exemple depuis le WSL** (Tailscale actif sous Windows), dans un venv :
+
+```bash
+python3 -m venv ~/.venvs/mlflow && . ~/.venvs/mlflow/bin/activate
+pip install "mlflow==3.18.0"          # même version que le serveur
+export MLFLOW_TRACKING_URI=http://100.124.153.20:5050
+python - <<'PY'
+import mlflow, pathlib
+mlflow.set_experiment("test")
+with mlflow.start_run(run_name="wsl-smoke"):
+    mlflow.log_param("lr", 0.01)
+    mlflow.log_metric("loss", 0.42)
+    pathlib.Path("note.txt").write_text("artefact de test\n")
+    mlflow.log_artifact("note.txt")   # envoyé au serveur par HTTP
+PY
+```
 
 ## Stack `satisfactory`
 

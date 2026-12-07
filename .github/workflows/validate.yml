@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        stack: [monitoring, metrics, sn44, satisfactory, minecraft]
+        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow]
     steps:
       - uses: actions/checkout@v5
       - name: docker compose config
