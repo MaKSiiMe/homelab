@@ -68,6 +68,7 @@ Serveur Paper du pont VoxelPlace (plugin relié à `voxelplace-api` sur le rése
 **Variable Portainer** : `MC_RCON_PASSWORD` (incrémenter `homelab.config-rev` de `paper` après l'avoir changée). Le monde est dans le volume externe `minecraft-server_mc_data`, créé par l'ancienne stack de l'éditeur web : supprimer la stack ne le supprime pas.
 
 ### Mise en veille (mc-router, vérifié dans le code v1.57.2)
+- Routage : Paper porte `mc-router.host: mc-router` (le nom de la sonde Kuma) et `mc-router.default: true` (toute autre adresse, dont celle de playit). **`mc-router.host` est obligatoire** : sans lui, mc-router ignore le conteneur, même avec `default`.
 - Arrêt (`docker stop`, 60 s pour sauvegarder le monde) **10 min après le départ du dernier joueur**. Le compte à rebours part aussi quand le serveur démarre sans joueur (démarrage de mc-router, redéploiement, reboot) : un serveur réveillé pour rien se rendort.
 - **Démarrage à la connexion d'un joueur** (environ 1 min 30). Un client 1.13+ reste sur « Connexion… » jusqu'à 150 s puis entre directement ; sinon il est déconnecté avec « Démarrage du serveur (~1 min 30)… » et se reconnecte.
 - **Un simple ping de statut ne réveille pas** : la liste des serveurs du client ou la sonde Kuma voient « serveur en veille », puis « démarrage en cours » pendant le réveil. Ces pings ne repoussent pas non plus la mise en veille (`AUTO_SCALE_STATUS_RESETS_DOWN_TIMER` vaut `false` par défaut).
