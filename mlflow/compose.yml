@@ -46,11 +46,150 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 3
-    # Pic mesuré à 744 Mio sous sn44 (limite 768m) : 1g au départ, valeur finale après mesure.
+    # Pic mesuré : 536 Mio après un run de test (744 sous sn44, cache compris) ; 1g de marge.
     mem_limit: 1g
     memswap_limit: 1g
+
+  # Sauvegarde quotidienne de mlflow_data vers ~/backups/mlflow (disque système, pas celui des
+  # volumes Docker). Même image que le serveur : rien de plus à télécharger ni à mettre à jour.
+  # Volume en lecture seule, utilisateur 1000 (propriétaire de ~/backups). Restauration : README.
+  mlflow-backup:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    container_name: mlflow-backup
+    restart: unless-stopped
+    user: "1000:1000"
+    command: ["python", "-u", "/backup.py"]
+    labels:
+      homelab.config-rev: "1"
+    configs:
+      - source: mlflow_backup_script
+        target: /backup.py
+    volumes:
+      - mlflow_data:/mlflow:ro
+      - type: bind
+        source: /home/maksiime/backups/mlflow
+        target: /backups
+        bind:
+          create_host_path: false   # créé à la main (mode 700) : jamais par Docker en root
+    healthcheck:
+      # unhealthy si la dernière archive a plus de 26 h : la sonde Docker de Kuma passe en DOWN.
+      test: ["CMD", "python", "-c", "import glob,os,sys,time; a=sorted(glob.glob('/backups/mlflow-*.tgz')); sys.exit(0 if a and time.time()-os.path.getmtime(a[-1]) < 93600 else 1)"]
+      interval: 5m
+      timeout: 10s
+      start_period: 15m
+      retries: 2
+    # Mesuré : 19 Mio de RSS, 40 s pour 510 Mio d'archive (1er essai, 39 runs).
+    mem_limit: 128m
+    memswap_limit: 128m
 
 volumes:
   mlflow_data:
     name: mlflow_data
     external: true   # créé et rempli à la bascule depuis sn44_sn44_mlflow (README)
+
+configs:
+  mlflow_backup_script:
+    content: |
+        """Sauvegarde quotidienne de mlflow_data : base SQLite (copie cohérente) + artefacts."""
+        import datetime as dt
+        import gzip
+        import os
+        import sqlite3
+        import sys
+        import tarfile
+        import time
+        import traceback
+        from pathlib import Path
+
+        SRC = Path(os.environ.get("MLFLOW_DIR", "/mlflow"))
+        DEST = Path(os.environ.get("BACKUP_DIR", "/backups"))
+        HOUR, MINUTE = 2, 45     # UTC : loin de la sauvegarde WikiMastered (04:30)
+        KEEP = 7
+        CHECK_EVERY = 900
+
+
+        def log(msg):
+            print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg, flush=True)
+
+
+        def archives():
+            return sorted(DEST.glob("mlflow-*.tgz"))
+
+
+        def clean_leftovers():
+            for p in DEST.glob("mlflow-*.part"):
+                log(f"reste d'une sauvegarde interrompue supprimé : {p.name}")
+                p.unlink()
+
+
+        def due(now):
+            """Vrai si aucune archive n'est plus récente que le dernier créneau passé."""
+            found = archives()
+            if not found:
+                return True
+            last = dt.datetime.fromtimestamp(found[-1].stat().st_mtime, dt.timezone.utc)
+            slot = now.replace(hour=HOUR, minute=MINUTE, second=0, microsecond=0)
+            if slot > now:
+                slot -= dt.timedelta(days=1)
+            return last < slot
+
+
+        def backup():
+            started = time.monotonic()
+            stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d-%H%M")
+            db = DEST / f"mlflow-{stamp}.db.part"
+            part = DEST / f"mlflow-{stamp}.tgz.part"
+            try:
+                # Copie en une seule étape : instantané cohérent même si le serveur écrit.
+                src = sqlite3.connect(f"file:{SRC / 'mlflow.db'}?mode=ro", uri=True, timeout=60)
+                dst = sqlite3.connect(db)
+                try:
+                    src.backup(dst)
+                    check = dst.execute("PRAGMA integrity_check").fetchone()[0]
+                    runs = dst.execute("SELECT count(*) FROM runs").fetchone()[0]
+                finally:
+                    src.close()
+                    dst.close()
+                if check != "ok":
+                    raise RuntimeError(f"integrity_check de la copie : {check}")
+
+                with tarfile.open(part, "w:gz", compresslevel=1) as tar:
+                    tar.add(db, arcname="mlflow.db")
+                    tar.add(SRC / "artifacts", arcname="artifacts")
+
+                # Relecture complète : CRC gzip de bout en bout, puis liste des membres.
+                with gzip.open(part) as stream:
+                    while stream.read(1 << 20):
+                        pass
+                with tarfile.open(part, "r:gz") as tar:
+                    members = sum(1 for _ in tar)
+
+                final = part.with_suffix("")   # .tgz.part -> .tgz
+                part.rename(final)
+                for old in archives()[:-KEEP]:
+                    old.unlink()
+                    log(f"ancienne archive supprimée : {old.name}")
+                size = final.stat().st_size / 2**20
+                log(f"OK {final.name} : {runs} runs, {members} entrées, {size:.0f} Mio, "
+                    f"{time.monotonic() - started:.0f} s")
+            finally:
+                db.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
+
+
+        def main():
+            os.umask(0o077)
+            clean_leftovers()
+            log(f"sauvegarde quotidienne à {HOUR:02d}:{MINUTE:02d} UTC, {KEEP} archives gardées")
+            while True:
+                if due(dt.datetime.now(dt.timezone.utc)):
+                    try:
+                        backup()
+                    except Exception:
+                        log("ÉCHEC de la sauvegarde, nouvel essai dans 15 min")
+                        traceback.print_exc(file=sys.stdout)
+                time.sleep(CHECK_EVERY)
+
+
+        if __name__ == "__main__":
+            main()

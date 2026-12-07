@@ -9,7 +9,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `satisfactory/` | `satisfactory` | Calculateur d'usines Satisfactory (image ghcr, code dans `MaKSiiMe/satisfactory-calc`), accès par clé via Tailscale Funnel :8443 |
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
-| `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale |
+| `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -21,6 +21,7 @@ Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack d
 | Les ressources tiennent-elles (RAM, disque, CPU, température, SSD) ? | Prometheus → Alertmanager | Discord `#alertes` |
 | Kuma est-il vivant ? | cron → healthchecks.io | Discord (healthchecks.io) |
 | Prometheus et Alertmanager sont-ils vivants ? | alerte `Watchdog` → healthchecks.io | Discord (healthchecks.io) |
+| La sauvegarde MLflow a-t-elle moins de 26 h ? | Uptime Kuma (sonde Docker sur `mlflow-backup`, `unhealthy` sinon) | Discord `#alertes` |
 | Le collecteur SN44 tourne-t-il, Score a-t-il changé son manifest ? | Prometheus (job `sn44`, label `projet=sn44`) → Alertmanager | Discord `#sn44` |
 
 ## Limites mémoire : pas de swap
@@ -71,6 +72,28 @@ Suivi des expériences ML : entraînements SN44 lancés sur le Legion, essais de
 - **Pas de métriques Prometheus** : `--expose-prometheus` exige `prometheus_flask_exporter`, absent de l'image officielle, et le serveur ne démarrerait pas. Il faudrait une image maison. cAdvisor suit la mémoire et le CPU du conteneur.
 - **Job runner désactivé** (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) : il ajoutait environ 2,3 Go de RAM pour des fonctions GenAI inutiles ici.
 - **Mettre à jour MLflow** : changer le tag de l'image par PR, et mettre le client à la même version.
+
+### Sauvegarde : `mlflow-backup`
+
+- **Quoi** : chaque jour à 02:45 UTC, une archive `~/backups/mlflow/mlflow-AAAA-MM-JJ-HHMM.tgz` (mode 600) qui contient `mlflow.db` et `artifacts/`. Les 7 dernières sont gardées, environ 510 Mio chacune le 07/12. `~/backups` est sur le disque système, pas sur celui des volumes Docker.
+- **Comment** :
+  - La base est copiée par l'API backup de SQLite en une seule étape. La copie est cohérente même si le serveur écrit pendant ce temps, et un `integrity_check` la vérifie avant l'archivage.
+  - L'archive est relue entièrement (CRC gzip, puis liste des membres) avant d'être renommée de `.part` en `.tgz`.
+  - Les restes d'une sauvegarde interrompue (`*.part`) sont supprimés au démarrage.
+  - Une sauvegarde manquée (conteneur arrêté au moment prévu) est faite au démarrage. Après un échec, nouvel essai toutes les 15 min.
+- **Droits** : même image que le serveur, utilisateur 1000 (propriétaire de `~/backups`), volume monté en lecture seule. Le dossier `~/backups/mlflow` doit exister (`mkdir -m 700`) : Docker ne le crée pas (`create_host_path: false`).
+- **Surveillance** : le healthcheck passe `unhealthy` si la dernière archive a plus de 26 h. La sonde Docker de Kuma sur `mlflow-backup` le signale. Les journaux sont dans Dozzle (`OK …` ou `ÉCHEC …`).
+- **Restaurer** (exemple avec la dernière archive) :
+
+  ```bash
+  docker stop mlflow
+  A=$(ls ~/backups/mlflow/mlflow-*.tgz | tail -1)
+  docker run --rm -v mlflow_data:/mlflow -v "$A":/a.tgz:ro alpine:3.22 \
+    sh -c 'rm -rf /mlflow/mlflow.db /mlflow/artifacts && tar xzf /a.tgz -C /mlflow'
+  docker start mlflow
+  ```
+
+  Les runs créés après l'archive sont perdus. Pour ne récupérer qu'un fichier, `tar xzf <archive> artifacts/<exp>/<run>/…` dans un dossier temporaire suffit.
 
 **Exemple depuis le WSL** (Tailscale actif sous Windows), dans un venv :
 
