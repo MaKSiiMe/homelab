@@ -23,8 +23,9 @@ services:
       AUTO_SCALE_DOWN: "true"
       AUTO_SCALE_DOWN_AFTER: 10m
       AUTO_SCALE_ASLEEP_MOTD: "VoxelPlace : serveur en veille, connecte-toi pour le réveiller"
-      AUTO_SCALE_LOADING_MOTD: "VoxelPlace : démarrage en cours (~1 min 30)"
-      AUTO_SCALE_WAKE_KICK_MESSAGE: "Démarrage du serveur (~1 min 30), reconnecte-toi dans un instant"
+      # Réveil mesuré (07/12, 4 réveils) : 44 à 53 s entre le démarrage du conteneur et « Done ».
+      AUTO_SCALE_LOADING_MOTD: "VoxelPlace : démarrage en cours (~1 min)"
+      AUTO_SCALE_WAKE_KICK_MESSAGE: "Démarrage du serveur (~1 min), reconnecte-toi dans un instant"
       # Client 1.13+ : la connexion est tenue jusqu'à 150 s puis relayée au serveur prêt (sinon : le message ci-dessus).
       AUTO_SCALE_WAKE_HOLD: 150s
     ports:
@@ -88,6 +89,9 @@ services:
       VERSION: "1.21.11"
       MEMORY: 2G
       USE_AIKAR_FLAGS: "true"
+      # Journal du GC : taille réelle du tas après chaque collecte (le RSS ne dit rien, Aikar pré-alloue
+      # tout le tas). Sert à décider si MEMORY peut baisser ; README, « Mémoire ». 5 x 10 Mo au plus.
+      JVM_OPTS: "-Xlog:gc:file=/data/logs/gc.log:time,uptime:filecount=5,filesize=10m"
       GAMEMODE: creative
       FORCE_GAMEMODE: "true"
       ALLOW_FLIGHT: "true"

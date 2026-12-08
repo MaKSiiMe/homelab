@@ -125,7 +125,7 @@ Serveur Paper du pont VoxelPlace (plugin relié à `voxelplace-api` sur le rése
 ### Mise en veille (mc-router, vérifié dans le code v1.57.2)
 - Routage : Paper porte `mc-router.host: mc-router` (le nom de la sonde Kuma) et `mc-router.default: true` (toute autre adresse, dont celle de playit). **`mc-router.host` est obligatoire** : sans lui, mc-router ignore le conteneur, même avec `default`.
 - Arrêt (`docker stop`, 60 s pour sauvegarder le monde) **10 min après le départ du dernier joueur**. Le compte à rebours part aussi quand le serveur démarre sans joueur (démarrage de mc-router, redéploiement, reboot) : un serveur réveillé pour rien se rendort.
-- **Démarrage à la connexion d'un joueur** (environ 1 min 30). Un client 1.13+ reste sur « Connexion… » jusqu'à 150 s puis entre directement ; sinon il est déconnecté avec « Démarrage du serveur (~1 min 30)… » et se reconnecte.
+- **Démarrage à la connexion d'un joueur** (environ 1 min ; mesuré le 07/12 : 44 à 53 s entre le démarrage du conteneur et « Done »). Un client 1.13+ reste sur « Connexion… » jusqu'à 150 s puis entre directement ; sinon il est déconnecté avec « Démarrage du serveur (~1 min)… » et se reconnecte. Une fois entré, le plugin redessine encore la toile pendant environ 55 s (2048 lignes, 2 par tick).
 - **Un simple ping de statut ne réveille pas** : la liste des serveurs du client ou la sonde Kuma voient « serveur en veille », puis « démarrage en cours » pendant le réveil. Ces pings ne repoussent pas non plus la mise en veille (`AUTO_SCALE_STATUS_RESETS_DOWN_TIMER` vaut `false` par défaut).
 - `restart: unless-stopped` : un serveur endormi **reste endormi après un reboot**, alors que `always` le redémarrerait.
 - **Redéploiement** : Portainer redéploie toutes les stacks Git à chaque nouveau commit de `main`, quel que soit le dossier modifié (`docker compose up -d`). **Vérifié le 07/12 (fusion de #19)** : chaque fusion dans `main` réveille Paper. Fusion à 17:10:47 UTC, Paper démarré à 17:10:57 alors qu'il était en veille, puis rendormi par mc-router au bout de 10 min sans joueur (arrêté vers 17:21). Coût : environ 10 min de Paper éveillé (~2,5 Go de RAM) par fusion. Autre constat : Portainer supprime les conteneurs orphelins (services retirés d'un compose) au redéploiement.
@@ -139,9 +139,20 @@ mc-router ne voit pas le socket Docker : il passe par un proxy dédié (`wolloma
 - **Pourquoi pas le proxy Tecnativa**, celui de `monitoring` : ses options `ALLOW_START` et `ALLOW_STOP` exigent `POST=1`, et avec `CONTAINERS=1` (nécessaire pour lister les conteneurs), tout POST sous `/containers` passe, y compris `create` et `exec`. Cela revient à un accès root à l'hôte. Le proxy de `monitoring` reste en lecture seule et n'est pas partagé.
 - `user: "65534:989"` : 989 est le GID du groupe `docker` de l'hôte (`getent group docker`). À mettre à jour s'il change.
 
+### Mémoire
+- `MEMORY: 2G` (tas Java fixe, `-Xms` = `-Xmx`) et `mem_limit: 3g`. Éveillé, le conteneur occupe environ 2,5 Go quelle que soit la charge : les options Aikar (`AlwaysPreTouch`) réservent tout le tas au démarrage, donc le RSS ne dit pas ce que le serveur utilise vraiment.
+- Le moment le plus lourd est probablement le redessin du réveil : il parcourt les 2048 × 2048 blocs de la toile, soit environ 16 000 chunks chargés.
+- **Mesure en cours** : le journal du GC (`JVM_OPTS`, `-Xlog:gc`) donne la taille du tas après chaque collecte. Ni `jcmd` (absent de l'image JRE) ni spark par RCON (réponse asynchrone perdue) ne permettent de la lire autrement. Après quelques parties :
+
+  ```bash
+  docker run --rm -v minecraft-server_mc_data:/d:ro alpine:3.22 sh -c 'cat /d/logs/gc.log*' | grep -o '[0-9]*M->[0-9]*M([0-9]*M)' | sort -t'>' -k2 -n | tail -5
+  ```
+
+  Le nombre après `->` est le tas occupé après une collecte. Si le maximum reste nettement sous 1 Go, `MEMORY: 1536M` et `mem_limit: 2g` (avec `memswap_limit`) sont envisageables.
+
 ### Supervision
 - Kuma : une sonde GameDig Minecraft sur `mc-router:25565`, qui répond « en veille » sans réveiller le serveur, et deux sondes docker, `mc-router` et `mc-socket-proxy`.
 - Pas de sonde docker sur `minecraft-paper` : il est arrêté pendant la veille.
 
 ### Limites connues
-- **Pixel posé en jeu pendant le redessin qui suit un réveil.** Au réveil, le plugin recharge toute la fenêtre de la toile depuis l'API (`requestGridRefresh()`) : les pixels posés sur le site pendant la veille apparaissent bien en jeu. Mais un pixel posé en jeu pendant ce redessin peut être écrasé visuellement par l'instantané. Il reste bien enregistré côté site ; seul l'affichage en jeu est faux jusqu'à sa prochaine mise à jour. Correctif prévu côté VoxelPlace.
+- **Pixel posé en jeu pendant le redessin qui suit un réveil.** Au réveil, le plugin recharge toute la fenêtre de la toile depuis l'API (`requestGridRefresh()`) : les pixels posés sur le site pendant la veille apparaissent bien en jeu. Mais un pixel posé en jeu pendant ce redessin peut être écrasé visuellement par l'instantané. Il reste bien enregistré côté site ; seul l'affichage en jeu est faux jusqu'à sa prochaine mise à jour. **Correctif : VoxelPlace PR #23** (le redessin saute les pixels reçus pendant le rechargement), effectif une fois le plugin reconstruit et installé.
