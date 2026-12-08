@@ -9,6 +9,7 @@ services:
       CONTAINERS: 1   # liste + inspect (Kuma, Dozzle)
       INFO: 1
       EVENTS: 1
+      NETWORKS: 1     # GET /networks : discovery.docker d'Alloy (stack logs) liste aussi les réseaux
       POST: 0         # lecture seule : aucune action possible
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

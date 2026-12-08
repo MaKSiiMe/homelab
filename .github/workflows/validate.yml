@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow]
+        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs]
     steps:
       - uses: actions/checkout@v5
       - name: docker compose config
@@ -111,3 +111,30 @@ jobs:
           docker run --rm --entrypoint amtool \
             -v "$RUNNER_TEMP/cfg/alertmanager_config.yml:/etc/alertmanager/alertmanager.yml:ro" \
             "$ALERTMANAGER_IMAGE" check-config /etc/alertmanager/alertmanager.yml
+
+  # Configs en ligne de la stack logs, vérifiées par les binaires des images épinglées.
+  logs-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Extraire les configs en ligne
+        working-directory: logs
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          docker compose config --format json > "$RUNNER_TEMP/logs.json"
+          jq -r '.configs.loki_config.content' "$RUNNER_TEMP/logs.json" | sed 's/\$\$/$/g' > "$RUNNER_TEMP/logs/loki.yml"
+          jq -r '.configs.alloy_config.content' "$RUNNER_TEMP/logs.json" | sed 's/\$\$/$/g' > "$RUNNER_TEMP/logs/config.alloy"
+          # Images lues dans le compose : la CI teste exactement les versions déployées.
+          echo "LOKI_IMAGE=$(jq -r '.services.loki.image' "$RUNNER_TEMP/logs.json")" >> "$GITHUB_ENV"
+          echo "ALLOY_IMAGE=$(jq -r '.services.alloy.image' "$RUNNER_TEMP/logs.json")" >> "$GITHUB_ENV"
+
+      - name: loki -verify-config
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/logs/loki.yml:/etc/loki/loki.yml:ro" \
+            "$LOKI_IMAGE" -config.file=/etc/loki/loki.yml -verify-config
+
+      - name: alloy validate
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/logs/config.alloy:/etc/alloy/config.alloy:ro" \
+            "$ALLOY_IMAGE" validate /etc/alloy/config.alloy

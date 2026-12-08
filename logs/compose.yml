@@ -1,0 +1,306 @@
+name: logs
+
+# Logs des conteneurs et de journald dans Grafana (Explore, source « Loki »). Voir README, « Stack logs ».
+#
+#   conteneurs --(API Docker, socket-proxy en lecture seule)--> alloy --> loki <-- grafana
+#   journald de l'hôte (/var/log/journal, lecture seule) ------> alloy
+#
+# - Aucun port publié : Grafana et Prometheus joignent loki et alloy par le réseau `metrics`.
+# - Labels : container, stack, level (journald : stack="hote"). Rien d'autre.
+# - Rétention : 7 jours, appliquée par le compactor de Loki.
+# - Configs en ligne (`configs: content`) : après toute modification, incrémenter
+#   `homelab.config-rev`, sinon l'ancienne config reste en place. Pas de `$` dans les configs
+#   (Compose l'interpolerait) : les regex utilisent `\z`, les gabarits n'ont pas de variables.
+
+x-config-rev: &config-rev
+  homelab.config-rev: "1"
+
+services:
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    environment:
+      GOMEMLIMIT: 300MiB   # Loki ne lit pas la limite du cgroup : le GC se resserre avant l'OOM
+    labels: *config-rev
+    configs:
+      - source: loki_config
+        target: /etc/loki/loki.yml
+    volumes:
+      - loki_data:/loki
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [metrics]
+    # Pas de healthcheck Docker : image distroless depuis la 3.6 (ni sh ni wget).
+    # Surveillance : job Prometheus `loki` (CibleInjoignable) ; /ready depuis un conteneur jetable.
+    # Valeurs de départ, à ajuster après 24 h de mesure.
+    mem_limit: 384m
+    memswap_limit: 384m
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: alloy
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345   # métriques pour Prometheus (réseau metrics seulement)
+    # Utilisateur `alloy` de l'image (473) au lieu de root, groupe systemd-journal de l'hôte (999) :
+    # les fichiers du journal sont root:999 en 640. Le GID est à mettre à jour s'il change
+    # (getent group systemd-journal).
+    user: "473:999"
+    labels: *config-rev
+    configs:
+      - source: alloy_config
+        target: /etc/alloy/config.alloy
+    volumes:
+      - alloy_data:/var/lib/alloy/data   # positions de lecture (docker, journal)
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [metrics, socket]
+    depends_on: [loki]
+    # Pas de healthcheck Docker : surveillance par le job Prometheus `alloy`.
+    # Alloy règle seul son GOMEMLIMIT d'après le cgroup. Valeurs de départ, à ajuster après 24 h.
+    mem_limit: 256m
+    memswap_limit: 256m
+
+configs:
+  # Mono-instance, stockage local dans loki_data.
+  loki_config:
+    content: |
+      auth_enabled: false
+
+      server:
+        http_listen_port: 3100
+        grpc_listen_port: 9095
+        log_level: warn
+
+      common:
+        path_prefix: /loki
+        replication_factor: 1
+        ring:
+          kvstore:
+            store: inmemory
+        storage:
+          filesystem:
+            chunks_directory: /loki/chunks
+            rules_directory: /loki/rules
+
+      schema_config:
+        configs:
+          - from: "2026-12-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+
+      limits_config:
+        retention_period: 168h            # 7 jours, appliqués par le compactor ci-dessous
+        reject_old_samples: true
+        reject_old_samples_max_age: 168h  # rien de plus vieux que la rétention
+        ingestion_rate_mb: 4
+        ingestion_burst_size_mb: 8
+        allow_structured_metadata: true
+        discover_service_name: []   # pas de label service_name déduit : labels = container, stack, level
+        discover_log_levels: false  # le niveau est le label `level` posé par Alloy
+
+      # Sans retention_enabled, Loki n'efface jamais rien.
+      compactor:
+        working_directory: /loki/compactor
+        compaction_interval: 10m
+        retention_enabled: true
+        retention_delete_delay: 2h
+        delete_request_store: filesystem
+
+      # Caches intégrés (100 Mo chacun par défaut) réduits pour tenir dans la limite.
+      query_range:
+        results_cache:
+          cache:
+            embedded_cache:
+              enabled: true
+              max_size_mb: 32
+      chunk_store_config:
+        chunk_cache_config:
+          embedded_cache:
+            enabled: true
+            max_size_mb: 32
+
+      pattern_ingester:
+        enabled: false
+
+      analytics:
+        reporting_enabled: false
+
+  alloy_config:
+    content: |
+      logging {
+        level = "warn"
+      }
+
+      // ── Conteneurs : API Docker par le socket-proxy de la stack monitoring (lecture seule).
+      // discovery.docker liste les conteneurs ET les réseaux (GET /networks : NETWORKS=1 sur le proxy).
+      discovery.docker "containers" {
+        host             = "tcp://socket-proxy:2375"
+        refresh_interval = "30s"
+      }
+
+      // Labels conservés : container et stack. Les __meta_* sont abandonnés.
+      discovery.relabel "containers" {
+        targets = []
+
+        rule {
+          source_labels = ["__meta_docker_container_name"]
+          regex         = "/(.*)"
+          target_label  = "container"
+        }
+
+        rule {
+          source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+          target_label  = "stack"
+        }
+      }
+
+      loki.source.docker "containers" {
+        host          = "tcp://socket-proxy:2375"
+        targets       = discovery.docker.containers.targets
+        relabel_rules = discovery.relabel.containers.rules
+        forward_to    = [loki.process.containers.receiver]
+      }
+
+      loki.process "containers" {
+        // Codes couleur ANSI (PitWall, logs tracing) : illisibles dans Grafana, gênent le niveau.
+        stage.replace {
+          expression = `(\x1b\[[0-9;]*m)`
+          replace    = ""
+        }
+
+        // socket-proxy : une ligne haproxy par requête (~59 000/jour), presque toutes en 200.
+        // On ne garde que les autres codes (403 = appel d'API refusé).
+        stage.match {
+          selector = "{container=\"socket-proxy\"}"
+
+          stage.drop {
+            expression          = `dockersocket \S+ 200 `
+            drop_counter_reason = "socket_proxy_200"
+          }
+        }
+
+        // Niveau : premier mot de niveau dans la ligne (logfmt level=…, tracing, [WARN]…).
+        stage.regex {
+          expression = `(?i)(?:^|[\s\[="|])(?P<level>trace|debug|info|notice|warn|warning|error|err|fatal|crit|critical|panic)(?:[\s\]":,|]|\z)`
+        }
+
+        stage.template {
+          source   = "level"
+          template = `{{ if .Value }}{{ with ToLower .Value }}{{ if or (eq . "warn") (eq . "warning") }}warn{{ else if or (eq . "error") (eq . "err") (eq . "fatal") (eq . "crit") (eq . "critical") (eq . "panic") }}error{{ else if eq . "notice" }}info{{ else }}{{ . }}{{ end }}{{ end }}{{ end }}`
+        }
+
+        stage.labels {
+          values = { level = "" }
+        }
+
+        forward_to = [loki.process.secrets.receiver]
+      }
+
+      // ── journald de l'hôte (fichiers montés en lecture seule, groupe systemd-journal).
+      // max_age : au premier démarrage, pas de rattrapage au-delà de 12 h.
+      loki.source.journal "host" {
+        max_age        = "12h"
+        format_as_json = true
+        labels         = { stack = "hote" }
+        forward_to     = [loki.process.journal.receiver]
+      }
+
+      loki.process "journal" {
+        stage.json {
+          expressions = { msg = "MESSAGE", ident = "SYSLOG_IDENTIFIER", comm = "_COMM", priority = "PRIORITY" }
+        }
+
+        // Ligne lisible « identifiant: message » ; l'unité n'est pas un label.
+        stage.template {
+          source   = "line"
+          template = `{{ if .ident }}{{ .ident }}{{ else }}{{ .comm }}{{ end }}: {{ .msg }}`
+        }
+
+        stage.output {
+          source = "line"
+        }
+
+        // PRIORITY syslog : 0-3 error, 4 warn, 7 debug, le reste (5 notice, 6 info) info.
+        stage.template {
+          source   = "level"
+          template = `{{ if or (eq .priority "0") (eq .priority "1") (eq .priority "2") (eq .priority "3") }}error{{ else if eq .priority "4" }}warn{{ else if eq .priority "7" }}debug{{ else }}info{{ end }}`
+        }
+
+        stage.labels {
+          values = { level = "" }
+        }
+
+        forward_to = [loki.process.secrets.receiver]
+      }
+
+      // ── Masquage des secrets évidents, pour toutes les sources (aucun trouvé le 08/12 :
+      // défense en profondeur). Chaque groupe capturé est remplacé par ***.
+      loki.process "secrets" {
+        stage.replace {
+          expression = `discord(?:app)?\.com/api/webhooks/([^\s"'<>]+)`
+          replace    = "***"
+        }
+
+        stage.replace {
+          expression = `/api/push/([A-Za-z0-9]+)`
+          replace    = "***"
+        }
+
+        stage.replace {
+          expression = `hc-ping\.com/([A-Za-z0-9_-]+)`
+          replace    = "***"
+        }
+
+        stage.replace {
+          expression = `(?i)\bbearer\s+([A-Za-z0-9._~+/=-]+)`
+          replace    = "***"
+        }
+
+        stage.replace {
+          expression = `(?i)[?&](?:token|key|apikey|api_key|access_token|password|secret)=([^&\s"']+)`
+          replace    = "***"
+        }
+
+        stage.replace {
+          expression = `(?i)\b(?:password|passwd|secret)["']?\s*[:=]\s*["']?([^\s"',;]+)`
+          replace    = "***"
+        }
+
+        // `job` est ajouté par loki.source.journal : seuls container, stack et level restent.
+        stage.label_drop {
+          values = ["job"]
+        }
+
+        forward_to = [loki.write.local.receiver]
+      }
+
+      loki.write "local" {
+        endpoint {
+          url = "http://loki:3100/loki/api/v1/push"
+        }
+      }
+
+volumes:
+  loki_data:
+  alloy_data:
+
+networks:
+  metrics:
+    name: metrics             # réseau de la stack metrics : Grafana et Prometheus
+    external: true
+  socket:
+    name: monitoring_socket   # réseau du socket-proxy (stack monitoring)
+    external: true
