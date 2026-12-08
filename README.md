@@ -20,12 +20,12 @@ Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack d
 
 | Question | Outil | Alerte |
 |---|---|---|
-| Le conteneur / le service répond-il ? | Uptime Kuma | Discord `#alertes` |
-| Les ressources tiennent-elles (RAM, disque, CPU, température, SSD) ? | Prometheus → Alertmanager | Discord `#alertes` |
+| Le conteneur / le service répond-il ? | Uptime Kuma | Discord `#monitoring` |
+| Les ressources tiennent-elles (RAM, disque, CPU, température, SSD) ? | Prometheus → Alertmanager | Discord `#monitoring` |
 | Que disaient les logs (conteneurs, journald), jusqu'à 7 jours en arrière ? | Grafana Explore, source « Loki » (stack `logs`). En direct, conteneur par conteneur : Dozzle | aucune |
-| Kuma est-il vivant ? | cron → healthchecks.io | Discord (healthchecks.io) |
-| Prometheus et Alertmanager sont-ils vivants ? | alerte `Watchdog` → healthchecks.io | Discord (healthchecks.io) |
-| La sauvegarde MLflow a-t-elle moins de 26 h ? | Uptime Kuma (sonde Docker sur `mlflow-backup`, `unhealthy` sinon) | Discord `#alertes` |
+| Kuma est-il vivant ? | cron → healthchecks.io | Discord `#monitoring` (via healthchecks.io) |
+| Prometheus et Alertmanager sont-ils vivants ? | alerte `Watchdog` → healthchecks.io | Discord `#monitoring` (via healthchecks.io) |
+| La sauvegarde MLflow a-t-elle moins de 26 h ? | Uptime Kuma (sonde Docker sur `mlflow-backup`, `unhealthy` sinon) | Discord `#monitoring` |
 | Le collecteur SN44 tourne-t-il, Score a-t-il changé son manifest ? | Prometheus (job `sn44`, label `projet=sn44`) → Alertmanager | Discord `#sn44` |
 
 ## Limites mémoire : pas de swap
