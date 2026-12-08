@@ -82,12 +82,12 @@ journald (/var/log/journal, lecture seule) ----------------> alloy
 - **Labels : `container`, `stack`, `level`, rien d'autre.**
   - journald a `stack="hote"`, et ses lignes sont réécrites en `identifiant: message`.
   - `level` vaut `debug`, `info`, `warn` ou `error`. Pour un conteneur, c'est le premier mot de niveau trouvé dans la ligne (logfmt `level=`, tracing, `[WARN]`…), après suppression des codes couleur ANSI. Sans mot reconnu, pas de label. Pour journald, il vient de `PRIORITY`.
-  - Loki ne déduit ni `service_name` ni `detected_level` (`discover_service_name: []`, `discover_log_levels: false`).
+  - Loki ne déduit ni `service_name` ni `detected_level` (`discover_service_name: []`, `discover_log_levels: false`), et ne découpe pas les flux (`shard_streams` désactivé, sinon un label `__stream_shard__` apparaît).
 - **socket-proxy** : ses requêtes en 200 (environ 59 000 lignes par jour) sont écartées. Les autres codes restent : un 403 signale un appel d'API refusé.
 - **Secrets** : aucun dans les logs au 08/12 (recherche par motifs, résultats seulement comptés). En défense, Alloy remplace par `***` ce qui suit les webhooks Discord, `/api/push/` (Kuma), `hc-ping.com/`, `Bearer`, `token=`, `key=`, `apikey=`, `password=` et `secret=`, pour toutes les sources. Vérification : `{stack=~".+"} |~ "webhooks/|api/push/|hc-ping.com/"` ne doit montrer que des `***`.
 - **Rétention de 7 jours, réellement appliquée** :
   - `retention_period: 168h`, appliquée par le compactor (`retention_enabled: true`, passe toutes les 10 min, suppression effective 2 h après le marquage). Sans compactor, Loki n'efface rien.
-  - Les lignes de plus de 7 jours sont refusées à l'ingestion.
+  - Les lignes de plus de 7 jours sont refusées à l'ingestion. Au premier démarrage, Alloy relit les fichiers json-file existants : Loki refuse alors en 400 ce qui a plus de 7 jours (`timestamp too old`), et quelques dizaines d'erreurs apparaissent dans les logs d'Alloy et de Loki pendant une minute. C'est normal. De même, un conteneur muet depuis plus de 7 jours, comme `pitwall` au 08/12, n'apparaît pas encore dans Loki.
   - Pour le vérifier : métrique `loki_compactor_apply_retention_last_successful_run_timestamp_seconds` dans Prometheus.
 - **Mémoire** : départ à 384m pour Loki (`GOMEMLIMIT=300MiB`, Loki ne lit pas la limite du cgroup ; caches intégrés à 32 Mo) et 256m pour Alloy (qui règle seul son `GOMEMLIMIT`). Valeurs finales à fixer après mesure. Au test du 08/12 : environ 95 Mio pour Loki, 78 Mio pour Alloy.
 
