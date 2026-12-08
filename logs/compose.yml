@@ -15,7 +15,7 @@ name: logs
 #   qu'il refuse sur un service en lecture seule (« `file` is the sole supported option »).
 
 x-config-rev: &config-rev
-  homelab.config-rev: "1"
+  homelab.config-rev: "2"
 
 services:
   loki:
@@ -108,6 +108,10 @@ configs:
         allow_structured_metadata: true
         discover_service_name: []   # pas de label service_name déduit : labels = container, stack, level
         discover_log_levels: false  # le niveau est le label `level` posé par Alloy
+        # Découpage automatique des flux trop rapides : il ajoute un label __stream_shard__
+        # (vu au premier démarrage, pendant le rattrapage des logs). Inutile en mono-instance.
+        shard_streams:
+          enabled: false
 
       # Sans retention_enabled, Loki n'efface jamais rien.
       compactor:
