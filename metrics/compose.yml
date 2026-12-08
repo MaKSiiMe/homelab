@@ -18,7 +18,7 @@ name: metrics
 #     dans Portainer, incrémenter aussi `homelab.config-rev`.
 
 x-config-rev: &config-rev
-  homelab.config-rev: "6"
+  homelab.config-rev: "7"
 
 services:
   prometheus:
@@ -220,6 +220,16 @@ configs:
 
         # Stack sn44 : collecteur SN44. Le label projet route ses alertes
         # (CibleInjoignable comprise) vers le webhook Discord dédié.
+        # Stack logs : Loki et Alloy n'ont pas de healthcheck Docker (Loki est distroless) :
+        # CibleInjoignable sert de surveillance.
+        - job_name: loki
+          static_configs:
+            - targets: ["loki:3100"]
+
+        - job_name: alloy
+          static_configs:
+            - targets: ["alloy:12345"]
+
         - job_name: sn44
           scrape_interval: 60s
           static_configs:
@@ -523,6 +533,15 @@ configs:
           isDefault: true
           jsonData:
             timeInterval: 30s
+
+        # Logs des conteneurs et de journald (stack logs, 7 jours).
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki:3100
+          jsonData:
+            maxLines: 1000
 
   # Tableaux de bord versionnés ici, en lecture seule dans Grafana (allowUiUpdates
   # false) : une modification passe par une PR, comme le reste.

@@ -9,6 +9,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `satisfactory/` | `satisfactory` | Calculateur d'usines Satisfactory (image ghcr, code dans `MaKSiiMe/satisfactory-calc`), accès par clé via Tailscale Funnel :8443 |
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
+| `logs/` | `logs` | Loki et Alloy : logs des conteneurs et de journald dans Grafana (Explore, source « Loki »), 7 jours |
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
@@ -19,6 +20,7 @@ Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack d
 |---|---|---|
 | Le conteneur / le service répond-il ? | Uptime Kuma | Discord `#alertes` |
 | Les ressources tiennent-elles (RAM, disque, CPU, température, SSD) ? | Prometheus → Alertmanager | Discord `#alertes` |
+| Que disaient les logs (conteneurs, journald), jusqu'à 7 jours en arrière ? | Grafana Explore, source « Loki » (stack `logs`). En direct, conteneur par conteneur : Dozzle | aucune |
 | Kuma est-il vivant ? | cron → healthchecks.io | Discord (healthchecks.io) |
 | Prometheus et Alertmanager sont-ils vivants ? | alerte `Watchdog` → healthchecks.io | Discord (healthchecks.io) |
 | La sauvegarde MLflow a-t-elle moins de 26 h ? | Uptime Kuma (sonde Docker sur `mlflow-backup`, `unhealthy` sinon) | Discord `#alertes` |
@@ -58,6 +60,49 @@ Collecteur 24/7 des données publiques de Score pour le minage du subnet 44 : il
 Déployer une nouvelle version du collecteur : changer le tag `sha-…` de l'image dans `sn44/compose.yml` par PR. Les alertes portant `projet="sn44"` partent sur le webhook `SN44_DISCORD_WEBHOOK_URL` (route dédiée dans Alertmanager).
 
 **MLflow** : voir la stack `mlflow`, à la même adresse (`http://100.124.153.20:5050`).
+
+## Stack `logs`
+
+Logs de tous les conteneurs et du journal de l'hôte (journald), interrogeables dans **Grafana → Explore → source « Loki »**, 7 jours d'historique. Dozzle reste l'outil du direct.
+
+```
+conteneurs --(API Docker, socket-proxy en lecture seule)--> alloy --> loki <-- grafana
+journald (/var/log/journal, lecture seule) ----------------> alloy
+```
+
+- **Images** : `grafana/loki:3.7.11` et `grafana/alloy:v1.22.0`, épinglées, mises à jour par PR. La CI vérifie les configs avec ces mêmes images (`loki -verify-config`, `alloy validate`).
+- **Aucun port publié** : Grafana et Prometheus joignent `loki:3100` et `alloy:12345` par le réseau `metrics`.
+- **Supervision** : pas de healthcheck Docker. L'image Loki est distroless depuis la 3.6 (ni sh ni wget), et Alloy n'en a pas besoin. Prometheus scrape les deux (jobs `loki` et `alloy`), donc `CibleInjoignable` alerte s'ils tombent ; Kuma a deux sondes Docker. **Créer la stack `logs` juste après une fusion qui ajoute ces jobs**, sinon l'alerte se déclenche. Pour vérifier `/ready` à la main : `docker run --rm --network metrics alpine:3.22 wget -qO- http://loki:3100/ready`.
+- **Accès à Docker** : Alloy passe par le `socket-proxy` de `monitoring`, en lecture seule (`POST=0`).
+  - `loki.source.docker` utilise `ContainerInspect`, `ContainerLogs` et `Info`, déjà couverts par `CONTAINERS=1` et `INFO=1`.
+  - `discovery.docker` (code de découverte de Prometheus) appelle aussi `GET /networks`, et échoue entièrement si l'appel est refusé. D'où **`NETWORKS=1`**, ajouté pour lui le 08/12 : la liste des réseaux (noms, sous-réseaux, labels) devient lisible par tous les clients du proxy.
+  - Comme Kuma, Dozzle et cAdvisor, Alloy peut inspecter les conteneurs, variables d'environnement comprises.
+- **journald** : Alloy tourne sous l'utilisateur `473` de l'image (pas root), avec le groupe `systemd-journal` de l'hôte (`999` ; à mettre à jour s'il change). `/var/log/journal`, `/run/log/journal` et `/etc/machine-id` sont montés en lecture seule. Au premier démarrage, il ne remonte pas au-delà de 12 h (`max_age`).
+- **Labels : `container`, `stack`, `level`, rien d'autre.**
+  - journald a `stack="hote"`, et ses lignes sont réécrites en `identifiant: message`.
+  - `level` vaut `debug`, `info`, `warn` ou `error`. Pour un conteneur, c'est le premier mot de niveau trouvé dans la ligne (logfmt `level=`, tracing, `[WARN]`…), après suppression des codes couleur ANSI. Sans mot reconnu, pas de label. Pour journald, il vient de `PRIORITY`.
+  - Loki ne déduit ni `service_name` ni `detected_level` (`discover_service_name: []`, `discover_log_levels: false`).
+- **socket-proxy** : ses requêtes en 200 (environ 59 000 lignes par jour) sont écartées. Les autres codes restent : un 403 signale un appel d'API refusé.
+- **Secrets** : aucun dans les logs au 08/12 (recherche par motifs, résultats seulement comptés). En défense, Alloy remplace par `***` ce qui suit les webhooks Discord, `/api/push/` (Kuma), `hc-ping.com/`, `Bearer`, `token=`, `key=`, `apikey=`, `password=` et `secret=`, pour toutes les sources. Vérification : `{stack=~".+"} |~ "webhooks/|api/push/|hc-ping.com/"` ne doit montrer que des `***`.
+- **Rétention de 7 jours, réellement appliquée** :
+  - `retention_period: 168h`, appliquée par le compactor (`retention_enabled: true`, passe toutes les 10 min, suppression effective 2 h après le marquage). Sans compactor, Loki n'efface rien.
+  - Les lignes de plus de 7 jours sont refusées à l'ingestion.
+  - Pour le vérifier : métrique `loki_compactor_apply_retention_last_successful_run_timestamp_seconds` dans Prometheus.
+- **Mémoire** : départ à 384m pour Loki (`GOMEMLIMIT=300MiB`, Loki ne lit pas la limite du cgroup ; caches intégrés à 32 Mo) et 256m pour Alloy (qui règle seul son `GOMEMLIMIT`). Valeurs finales à fixer après mesure. Au test du 08/12 : environ 95 Mio pour Loki, 78 Mio pour Alloy.
+
+**Requêtes LogQL d'exemple** (Explore, source Loki) :
+
+```logql
+# 1. PitWall : erreurs de l'API Nadeo (niveau WARN dans PitWall), puis leur fréquence par heure
+{container="pitwall", level=~"warn|error"} |= "Nadeo API"
+sum by (level) (count_over_time({container="pitwall"} |= "Nadeo API" [1h]))
+
+# 2. Erreurs par conteneur sur l'heure écoulée
+sum by (container) (count_over_time({level="error"}[1h]))
+
+# 3. Hôte (journald) : connexions SSH refusées
+{stack="hote"} |= "sshd" |~ "Failed|Invalid user"
+```
 
 ## Stack `mlflow`
 
