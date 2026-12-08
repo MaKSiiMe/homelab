@@ -72,6 +72,7 @@ journald (/var/log/journal, lecture seule) ----------------> alloy
 
 - **Images** : `grafana/loki:3.7.11` et `grafana/alloy:v1.22.0`, épinglées, mises à jour par PR. La CI vérifie les configs avec ces mêmes images (`loki -verify-config`, `alloy validate`).
 - **Aucun port publié** : Grafana et Prometheus joignent `loki:3100` et `alloy:12345` par le réseau `metrics`.
+- **Pas de `read_only`** : Compose copie les configs en ligne (`configs: content`) dans le conteneur à sa création, et refuse de le faire pour un service en lecture seule (`cannot create config … in read-only service`). `docker compose config` et la CI ne le voient pas, l'erreur n'apparaît qu'au `up`.
 - **Supervision** : pas de healthcheck Docker. L'image Loki est distroless depuis la 3.6 (ni sh ni wget), et Alloy n'en a pas besoin. Prometheus scrape les deux (jobs `loki` et `alloy`), donc `CibleInjoignable` alerte s'ils tombent ; Kuma a deux sondes Docker. **Créer la stack `logs` juste après une fusion qui ajoute ces jobs**, sinon l'alerte se déclenche. Pour vérifier `/ready` à la main : `docker run --rm --network metrics alpine:3.22 wget -qO- http://loki:3100/ready`.
 - **Accès à Docker** : Alloy passe par le `socket-proxy` de `monitoring`, en lecture seule (`POST=0`).
   - `loki.source.docker` utilise `ContainerInspect`, `ContainerLogs` et `Info`, déjà couverts par `CONTAINERS=1` et `INFO=1`.

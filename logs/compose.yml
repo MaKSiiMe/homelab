@@ -11,6 +11,8 @@ name: logs
 # - Configs en ligne (`configs: content`) : après toute modification, incrémenter
 #   `homelab.config-rev`, sinon l'ancienne config reste en place. Pas de `$` dans les configs
 #   (Compose l'interpolerait) : les regex utilisent `\z`, les gabarits n'ont pas de variables.
+# - Pas de `read_only` : Compose copie les configs `content` dans le conteneur à sa création, ce
+#   qu'il refuse sur un service en lecture seule (« `file` is the sole supported option »).
 
 x-config-rev: &config-rev
   homelab.config-rev: "1"
@@ -29,8 +31,6 @@ services:
         target: /etc/loki/loki.yml
     volumes:
       - loki_data:/loki
-    read_only: true
-    tmpfs: [/tmp]
     networks: [metrics]
     # Pas de healthcheck Docker : image distroless depuis la 3.6 (ni sh ni wget).
     # Surveillance : job Prometheus `loki` (CibleInjoignable) ; /ready depuis un conteneur jetable.
@@ -60,8 +60,6 @@ services:
       - /var/log/journal:/var/log/journal:ro
       - /run/log/journal:/run/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
-    read_only: true
-    tmpfs: [/tmp]
     networks: [metrics, socket]
     depends_on: [loki]
     # Pas de healthcheck Docker : surveillance par le job Prometheus `alloy`.
