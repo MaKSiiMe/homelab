@@ -10,6 +10,8 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
 | `logs/` | `logs` | Loki et Alloy : logs des conteneurs et de journald dans Grafana (Explore, source « Loki »), 7 jours |
+| `glance/` | `glance` | Page d'accueil : état et liens des services, veille (Hacker News, blogs ML, arXiv), `http://100.124.153.20:8082` |
+| `changedetection/` | `changedetection` | changedetection.io : offres d'emploi ML (API Greenhouse, Lever, Ashby) et autres pages, `http://100.124.153.20:8083` |
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
@@ -157,6 +159,93 @@ with mlflow.start_run(run_name="wsl-smoke"):
     mlflow.log_artifact("note.txt")   # envoyé au serveur par HTTP
 PY
 ```
+
+## Stack `glance`
+
+Page d'accueil `http://100.124.153.20:8082`, par Tailscale, sans authentification. Glance `v0.8.8`, config en ligne dans le compose (incrémenter `homelab.config-rev` après modification). **Pas de `$`** dans la config : Glance comme Compose interprètent `${…}`.
+
+- **Page « Serveur »**
+  - Widget `monitor`, vérifié toutes les minutes. Glance interroge chaque service par `100.124.153.20` (ou par l'URL Funnel), comme un visiteur.
+    - Portainer a `allow-insecure` (certificat autosigné).
+    - Satisfactory a `alt-status-codes: [401]` : protégé par une clé, il répond 401 quand il est en ligne.
+  - Minecraft et Trackmania ne parlent pas HTTP : ils restent surveillés par Kuma.
+  - Ajouter un service : une entrée `sites`, en vérifiant d'abord l'URL depuis un conteneur, par exemple `docker run --rm alpine:3.22 wget -S -O /dev/null <url>`.
+- **Page « Veille »**
+  - Hacker News ;
+  - blogs ML : Hugging Face, Google Research, Google DeepMind, BAIR, Lilian Weng, Simon Willison ;
+  - arXiv cs.LG, dans un widget à part limité à 20 articles ;
+  - cache de 1 h pour les flux.
+- **Pas de r/selfhosted** : Reddit répond 403 aux requêtes non authentifiées venant du serveur. Pour l'ajouter : une application Reddit de type « script », puis `app-auth` dans le widget `reddit`. L'ID et le secret iraient en variables Portainer, passées en variables d'environnement (écrites `$${VAR}` dans le compose).
+- **Aucun accès au socket Docker**, aucun volume, aucun secret.
+- **Pas de `read_only`** : Compose refuse de copier une config `content` dans un service en lecture seule (voir la stack `logs`).
+- **Healthcheck** : `wget --spider` sur `/api/healthz`. L'image finale est alpine, donc `wget` vient de busybox. L'endpoint renvoie 200 avec un corps vide : la sonde Kuma est une sonde HTTP simple, sans mot-clé.
+- **Mémoire** : 128m au départ, 26 Mio mesurés au test du 08/12.
+- **CI** : `glance config:validate`, avec l'image épinglée.
+
+## Stack `changedetection`
+
+changedetection.io `0.71.1` sur `http://100.124.153.20:8083`, par Tailscale. **Au premier accès, définir un mot de passe** (Settings → Général).
+
+- **Sans navigateur** : ni `PLAYWRIGHT_DRIVER_URL`, ni `WEBDRIVER_URL`. Le fetcher HTTP simple suffit pour des API JSON. Une page rendue en JavaScript demanderait un conteneur navigateur en plus.
+- **Notifications Discord** : le webhook est un secret. **Il se saisit dans l'interface** (Settings → Notifications, URL Apprise `https://discord.com/api/webhooks/<id>/<jeton>`) et reste dans le volume `changedetection_data`, jamais dans ce dépôt.
+- `FETCH_WORKERS=2` (10 par défaut), `BASE_URL` pour les liens des notifications, `TZ=Europe/Paris`, fonctions LLM et vérification de version désactivées.
+- **Healthcheck** : en Python (`urllib`), puisque l'image python slim n'a ni curl ni wget. Il interroge `/`, qui redirige vers `/login` quand un mot de passe est défini, et `/login` répond aussi 200. `/worker-health` exigerait la connexion.
+- **Mémoire** : 384m au départ. Au test du 08/12 : environ 105 Mio au repos, **pic à 255 Mio pendant la vérification du flux Ashby d'OpenAI** (886 offres), aucun dépassement.
+- **Sauvegarde** : le volume n'est pas encore sauvegardé (à faire avec les autres volumes).
+
+### Surveiller des offres d'emploi ML (Greenhouse, Lever, Ashby)
+
+Les trois plateformes publient la liste des offres d'une entreprise en JSON public. Le slug `<org>` est le dernier élément de l'adresse de sa page carrières.
+
+| Plateforme | URL à surveiller | Page carrières |
+|---|---|---|
+| Greenhouse | `https://boards-api.greenhouse.io/v1/boards/<org>/jobs` | `job-boards.greenhouse.io/<org>` |
+| Lever | `https://api.lever.co/v0/postings/<org>?mode=json` | `jobs.lever.co/<org>` |
+| Ashby | `https://api.ashbyhq.com/posting-api/job-board/<org>` | `jobs.ashbyhq.com/<org>` |
+
+1. **Ajouter l'URL** (« Watch a new URL »), puis **Edit**.
+2. **Filters & Triggers → « CSS/JSONPath/JQ/XPath Filters »** : coller le filtre de la plateforme. Il donne **une offre par ligne** (`titre | url`), **triée par URL**, si bien qu'un simple changement d'ordre ne déclenche rien.
+
+   ```text
+   # Greenhouse
+   jqraw:[.jobs[] | select(.title | test("\\bML|machine learning|deep learning|computer vision|\\bAI engineer|data scien"; "i")) | {title: .title, url: .absolute_url}] | sort_by(.url) | .[] | "\(.title) | \(.url)"
+   # Lever
+   jqraw:[.[] | select(.text | test("\\bML|machine learning|deep learning|computer vision|\\bAI engineer|data scien"; "i")) | {title: .text, url: .hostedUrl}] | sort_by(.url) | .[] | "\(.title) | \(.url)"
+   # Ashby
+   jqraw:[.jobs[] | select(.title | test("\\bML|machine learning|deep learning|computer vision|\\bAI engineer|data scien"; "i")) | {title: .title, url: .jobUrl}] | sort_by(.url) | .[] | "\(.title) | \(.url)"
+   ```
+
+3. **Ne notifier que les nouvelles offres** : dans Filters & Triggers, cocher seulement **« Added lines »**, et décocher « Replaced/changed lines » et « Removed lines ». changedetection calcule alors le diff et ne garde que les lignes ajoutées : une offre retirée ne notifie pas, et la notification contient exactement la ligne de la nouvelle offre.
+4. **Fréquence** : une vérification par jour suffit (« Time between check »). **Notification** : le webhook Discord des réglages généraux.
+
+**Testé le 08/12 dans l'image 0.71.1**, avec le module `diff` de changedetection et une vraie vérification par son API :
+
+| Cas | `jqraw:` (filtres ci-dessus) | `jq:` (tableau JSON) |
+|---|---|---|
+| Offre ajoutée en fin ou au milieu | notifie, avec la ligne `titre \| url` | notifie, mais avec des fragments de JSON (`},`, `{`, `"title": …`) |
+| Offre retirée | ne notifie pas | ne notifie pas |
+| Simple changement d'ordre | ne notifie pas | ne notifie pas |
+| Première offre dans une liste vide | **notifie** | **ne notifie pas** |
+
+D'où `jqraw:` : notifications lisibles, et la première offre n'est pas manquée.
+
+**Ce que garde le filtre**, essayé le 08/12 sur de vraies offres. Les offres ont été extraites avec `curl` sur l'API, puis filtrées en local avec la même expression ; Ashby a aussi été vérifié par une vraie vérification changedetection (68 lignes, sans erreur) :
+
+| Plateforme (entreprise) | Offres | Gardées |
+|---|---|---|
+| Greenhouse (Anthropic) | 681 | 22 |
+| Lever (Spotify) | 108 | 14 |
+| Ashby (OpenAI) | 886 | 68 lignes (56 intitulés distincts) |
+
+- **Gardés**, par exemple : « ML/Research Engineer, Safeguards », « Research Engineer, Machine Learning (Reinforcement Learning) », « Senior Machine Learning Engineer - Content Intelligence », « Applied AI Engineer », « Data Scientist - Music Mission ».
+- **Écartés**, par exemple : « AI Outcomes Manager », « AI Deployment Manager », « AI Support Engineer », « Backend Engineer - Data Platform », « Research Scientist - PhD, Personalization ».
+- **Points à savoir :**
+  - `\bAI engineer` garde beaucoup d'« Applied AI Engineer » (déploiement client), ainsi que « AI Engineering Manager », puisque c'est un préfixe.
+  - `data scien` garde aussi des postes d'analytique métier.
+  - Un « Research Scientist » sans ML dans l'intitulé est écarté.
+  - `\bML` ne correspond ni à « HTML » ni à « XML ».
+  - Pour ajuster, modifier l'expression dans `test(…)` des trois filtres.
+- **Ashby** répond 403 à certains clients (le `urllib` de Python par défaut), mais pas au fetcher de changedetection. En cas d'erreur sur un suivi, regarder « last error » dans l'interface.
 
 ## Stack `satisfactory`
 

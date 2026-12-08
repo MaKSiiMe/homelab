@@ -1,0 +1,39 @@
+name: changedetection
+
+# changedetection.io : surveillance de pages et d'API carrières (Greenhouse, Lever, Ashby), voir README.
+# http://100.124.153.20:8083, Tailscale uniquement. Définir un mot de passe dans Settings au premier accès.
+# - Sans navigateur : ni PLAYWRIGHT_DRIVER_URL ni WEBDRIVER_URL, le fetcher HTTP simple suffit pour du JSON.
+# - Le webhook Discord est un secret : il se saisit dans l'interface (Settings → Notifications) et reste dans
+#   le volume, jamais dans ce dépôt.
+# - Données (pages surveillées, historique, réglages) dans le volume changedetection_data.
+
+services:
+  changedetection:
+    image: dgtlmoon/changedetection.io:0.71.1
+    container_name: changedetection
+    restart: unless-stopped
+    environment:
+      BASE_URL: http://100.124.153.20:8083   # liens dans les notifications
+      TZ: Europe/Paris
+      FETCH_WORKERS: "2"            # 10 par défaut : inutile ici, et chaque worker coûte de la mémoire
+      DISABLE_VERSION_CHECK: "true"
+      LLM_FEATURES_DISABLED: "true"
+      HIDE_REFERER: "true"
+    ports:
+      - "100.124.153.20:8083:5000"
+    volumes:
+      - changedetection_data:/datastore
+    healthcheck:
+      # Ni curl ni wget dans l'image (python slim) : Python. « / » redirige vers /login si un mot de
+      # passe est défini, qui répond aussi 200 (urllib suit la redirection).
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:5000/', timeout=10).status == 200 else 1)"]
+      interval: 60s
+      timeout: 15s
+      start_period: 60s
+      retries: 3
+    # Valeur de départ, à ajuster après mesure.
+    mem_limit: 384m
+    memswap_limit: 384m
+
+volumes:
+  changedetection_data:

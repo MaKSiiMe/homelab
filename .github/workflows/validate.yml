@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs]
+        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs, glance, changedetection]
     steps:
       - uses: actions/checkout@v5
       - name: docker compose config
@@ -138,3 +138,17 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/logs/config.alloy:/etc/alloy/config.alloy:ro" \
             "$ALLOY_IMAGE" validate /etc/alloy/config.alloy
+
+  # Config en ligne de Glance, vérifiée par le binaire de l'image épinglée (sous-commande config:validate).
+  glance-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: glance config:validate
+        working-directory: glance
+        run: |
+          docker compose config --format json > "$RUNNER_TEMP/glance.json"
+          jq -r '.configs.glance_config.content' "$RUNNER_TEMP/glance.json" | sed 's/\$\$/$/g' > "$RUNNER_TEMP/glance.yml"
+          docker run --rm -v "$RUNNER_TEMP/glance.yml:/app/config/glance.yml:ro" \
+            "$(jq -r '.services.glance.image' "$RUNNER_TEMP/glance.json")" config:validate
