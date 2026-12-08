@@ -1,0 +1,139 @@
+name: glance
+
+# Glance : page d'accueil du serveur. http://100.124.153.20:8082, Tailscale uniquement, sans authentification.
+# - Page « Serveur » : liens et état des services (requêtes HTTP vers 100.124.153.20, comme un visiteur).
+# - Page « Veille » : Hacker News, blogs ML, arXiv cs.LG. Pas de r/selfhosted : Reddit répond 403 depuis le
+#   serveur (piste : app-auth avec une application Reddit, voir README).
+# - Aucun accès au socket Docker, aucun volume, aucun secret.
+# - Config en ligne : après toute modification, incrémenter `homelab.config-rev` (Compose ne recrée pas le
+#   conteneur quand seul le contenu d'une config change). Pas de `$` dans la config : Glance comme Compose
+#   interprètent `${…}`.
+# - Pas de `read_only` : Compose refuse de copier une config `content` dans un service en lecture seule.
+
+services:
+  glance:
+    image: glanceapp/glance:v0.8.8
+    container_name: glance
+    restart: unless-stopped
+    labels:
+      homelab.config-rev: "1"
+    configs:
+      - source: glance_config
+        target: /app/config/glance.yml
+    ports:
+      - "100.124.153.20:8082:8080"
+    healthcheck:
+      # Image finale alpine : wget de busybox. /api/healthz répond 200 avec un corps vide.
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/api/healthz"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    # Valeur de départ, à ajuster après mesure.
+    mem_limit: 128m
+    memswap_limit: 128m
+
+configs:
+  glance_config:
+    content: |
+      server:
+        port: 8080
+
+      pages:
+        - name: Serveur
+          columns:
+            - size: full
+              widgets:
+                # Vérifié depuis un conteneur du réseau par défaut (comme Glance) le 08/12.
+                - type: monitor
+                  title: Services
+                  cache: 1m
+                  sites:
+                    - title: Grafana
+                      url: http://100.124.153.20:3000
+                      check-url: http://100.124.153.20:3000/api/health
+                      icon: si:grafana
+                    - title: Uptime Kuma
+                      url: http://100.124.153.20:3001
+                      icon: si:uptimekuma
+                    - title: Prometheus
+                      url: http://100.124.153.20:9090
+                      check-url: http://100.124.153.20:9090/-/healthy
+                      icon: si:prometheus
+                    - title: Alertmanager
+                      url: http://100.124.153.20:9093
+                      check-url: http://100.124.153.20:9093/-/healthy
+                      icon: si:prometheus
+                    - title: Dozzle
+                      url: http://100.124.153.20:8081
+                      check-url: http://100.124.153.20:8081/healthcheck
+                      icon: si:docker
+                    - title: Portainer
+                      url: https://100.124.153.20:9443
+                      allow-insecure: true   # certificat autosigné
+                      icon: si:portainer
+                    - title: MLflow
+                      url: http://100.124.153.20:5050
+                      check-url: http://100.124.153.20:5050/health
+                      icon: si:mlflow
+                    - title: PitWall
+                      url: http://100.124.153.20:8080
+                    - title: changedetection.io
+                      url: http://100.124.153.20:8083
+                    - title: VoxelPlace
+                      url: https://s56c-srv.tailedae07.ts.net
+                    - title: Satisfactory
+                      url: https://s56c-srv.tailedae07.ts.net:8443
+                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+            - size: small
+              widgets:
+                - type: bookmarks
+                  groups:
+                    - title: Liens
+                      links:
+                        - title: Logs (Grafana Explore, Loki)
+                          url: http://100.124.153.20:3000/explore
+                        - title: Dépôt homelab
+                          url: https://github.com/MaKSiiMe/homelab
+                        - title: Portainer
+                          url: https://100.124.153.20:9443
+                        - title: Minecraft et Trackmania
+                          url: http://100.124.153.20:3001
+                          # pas de HTTP : surveillés par Kuma, pas par le widget monitor
+
+        - name: Veille
+          columns:
+            - size: full
+              widgets:
+                - type: hacker-news
+                  limit: 15
+                  collapse-after: 5
+                - type: rss
+                  title: ML
+                  cache: 1h
+                  limit: 30
+                  collapse-after: 10
+                  feeds:
+                    - url: https://huggingface.co/blog/feed.xml
+                      title: Hugging Face
+                    - url: https://research.google/blog/rss/
+                      title: Google Research
+                    - url: https://deepmind.google/blog/rss.xml
+                      title: Google DeepMind
+                    - url: https://bair.berkeley.edu/blog/feed.xml
+                      title: BAIR
+                    - url: https://lilianweng.github.io/index.xml
+                      title: Lilian Weng
+                    - url: https://simonwillison.net/atom/everything/
+                      title: Simon Willison
+            - size: full
+              widgets:
+                # Flux très volumineux (des centaines d'articles par jour) : limité.
+                - type: rss
+                  title: arXiv cs.LG
+                  cache: 1h
+                  limit: 20
+                  collapse-after: 10
+                  feeds:
+                    - url: https://rss.arxiv.org/rss/cs.LG
+                      title: arXiv
