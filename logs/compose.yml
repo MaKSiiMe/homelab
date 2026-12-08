@@ -15,7 +15,7 @@ name: logs
 #   qu'il refuse sur un service en lecture seule (« `file` is the sole supported option »).
 
 x-config-rev: &config-rev
-  homelab.config-rev: "2"
+  homelab.config-rev: "3"
 
 services:
   loki:
@@ -177,6 +177,15 @@ configs:
       }
 
       loki.process "containers" {
+        // Lignes de plus de 7 jours : Loki les refuse (400 « timestamp too old », reject_old_samples_max_age).
+        // Alloy les relit à chaque reconnexion du flux (au plus toutes les 10 min, timeout du socket-proxy)
+        // pour les conteneurs calmes (pitwall, node-exporter…) : on les jette ici plutôt que d'échouer en boucle.
+        // 167h : une heure de marge sous les 168h de Loki.
+        stage.drop {
+          older_than          = "167h"
+          drop_counter_reason = "older_than_retention"
+        }
+
         // Codes couleur ANSI (PitWall, logs tracing) : illisibles dans Grafana, gênent le niveau.
         stage.replace {
           expression = `(\x1b\[[0-9;]*m)`
