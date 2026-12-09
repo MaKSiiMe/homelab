@@ -34,6 +34,18 @@ Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack d
 
 Tout service avec un `mem_limit` doit avoir un `memswap_limit` **égal** (la CI le vérifie). Sans `memswap_limit`, Docker autorise un swap égal à la limite (`memswap_limit` = 2 × `mem_limit`), et ce swap est sur le SSD. Un conteneur trop serré n'est alors pas tué : il swappe et relit son cache en boucle, ce qui use le disque sans qu'on le voie. Exemple : grafana le 18/11, avec une limite de 256m, avait ~124 Mo en swap, et avait lu 91 Go et écrit 39 Go en 17 h, sans aucun utilisateur. Sans swap, la limite est atteinte franchement : OOM kill, signalé par l'alerte `ConteneurOomKill`, et on augmente `mem_limit`.
 
+## Mises à jour des images : Renovate
+
+`renovate.json` : Renovate lit les `compose.yml` (et les actions de `.github/workflows/`) et ouvre une PR par image à mettre à jour.
+
+- **Quand** : le lundi entre 00:00 et 06:59 (heure de Paris), 5 PR ouvertes au plus à la fois.
+- **Jamais de fusion automatique** : fusionner = déployer (Portainer suit `main`). Chaque PR se relit et se fusionne à la main, comme les autres.
+- **Montées majeures** : aucune PR tant qu'elles ne sont pas cochées dans l'issue « Dependency Dashboard » du dépôt (changelog à lire d'abord).
+- **Images exclues** : `ghcr.io/maksiime/*` (satisfactory, sn44…), dont le tag `sha-…` est changé par la PR que prépare la CI de chaque app.
+- **Tags flottants** (`louislam/uptime-kuma:2`, `tecnativa/docker-socket-proxy:latest`) : Renovate ne propose rien tant qu'ils ne sont pas épinglés sur une version.
+- **Activation** (une fois) : installer l'app GitHub [Mend Renovate](https://github.com/apps/renovate) sur le seul dépôt `MaKSiiMe/homelab`. Elle ouvre d'abord une PR « Configure Renovate » : la fermer, la config est déjà là.
+- **Après une PR Renovate** : aucune `homelab.config-rev` à incrémenter, le changement d'image suffit à recréer le conteneur.
+
 ## Stack `metrics` : règles d'édition
 
 Portainer CE ne monte pas les fichiers du dépôt (chemins relatifs réservés à la Business Edition). Les configurations sont donc écrites en ligne dans `metrics/compose.yml` (`configs: content`) et copiées dans les conteneurs à leur création.
