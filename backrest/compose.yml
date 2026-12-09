@@ -1,0 +1,99 @@
+name: backrest
+
+# Backrest : interface web de restic (planification, rétention, vérification, restauration).
+# http://100.124.153.20:9898, Tailscale uniquement, avec compte Backrest (créé à la 1re visite).
+#
+# Sauvegarde quotidienne des volumes sans copie ailleurs vers un dépôt restic dans
+# ~/backups/restic (disque système sdb, pas celui des volumes Docker sda). Dépôts, plans,
+# rétention et alertes se règlent dans l'interface et vivent dans backrest_config (README,
+# « Stack backrest »). Le mot de passe du dépôt restic n'est pas dans ce dépôt Git.
+#
+# Volumes sources montés en lecture seule sous /sources. Exclus volontairement :
+#   - voxelplace_postgres_data : copier les fichiers d'un PostgreSQL vivant ne donne pas une
+#     sauvegarde fiable ; il faut un pg_dump (a-faire, sauvegarde VoxelPlace).
+#   - mlflow_data (mlflow-backup), wikimastered_wikimastered_data (le bot a ses sauvegardes,
+#     elles, incluses via wikimastered_wikimastered_backups).
+#   - sn44_sn44_data (10 Go, données du collecteur), metrics_prometheus_data, logs_* et
+#     voxelplace_redis_data (reconstruisible depuis pixel_history) : volumineux ou régénérables.
+
+services:
+  backrest:
+    image: garethgeorge/backrest:v1.14.1-alpine
+    container_name: backrest
+    # Nom d'hôte stable : restic l'enregistre dans chaque instantané.
+    hostname: s56c-srv
+    restart: unless-stopped
+    environment:
+      BACKREST_DATA: /data
+      BACKREST_CONFIG: /config/config.json
+      XDG_CACHE_HOME: /cache
+      TMPDIR: /tmp
+      BACKREST_PORT: 0.0.0.0:9898
+      TZ: Europe/Paris
+    ports:
+      - "100.124.153.20:9898:9898"
+    volumes:
+      - backrest_data:/data
+      - backrest_config:/config
+      - backrest_cache:/cache
+      - type: bind
+        source: /home/maksiime/backups/restic
+        target: /repos
+        bind:
+          create_host_path: false   # créé à la main (mode 700) : jamais par Docker en root
+      - minecraft-server_mc_data:/sources/minecraft:ro
+      - portainer_data:/sources/portainer:ro
+      - monitoring_kuma_data:/sources/kuma:ro
+      - metrics_grafana_data:/sources/grafana:ro
+      - wikimastered_wikimastered_backups:/sources/wikimastered-backups:ro
+      - trackmania_tm-userdata:/sources/trackmania-userdata:ro
+      - trackmania_pitwall-data:/sources/pitwall:ro
+      - changedetection_changedetection_data:/sources/changedetection:ro
+      - satisfactory_satisfactory_data:/sources/satisfactory:ro
+    healthcheck:
+      # Répond-il ? L'échec d'une sauvegarde, lui, passe par les alertes de Backrest (README).
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9898/"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    # restic garde l'index en mémoire pendant une sauvegarde (~1,7 Go de sources au 09/12) ;
+    # à ajuster après les premières sauvegardes (cAdvisor).
+    mem_limit: 768m
+    memswap_limit: 768m
+
+volumes:
+  backrest_data:
+    name: backrest_data
+  backrest_config:
+    name: backrest_config
+  backrest_cache:
+    name: backrest_cache
+  # Volumes des autres stacks, noms relevés sur s56c le 09/12 (docker volume ls).
+  minecraft-server_mc_data:
+    name: minecraft-server_mc_data
+    external: true
+  portainer_data:
+    name: portainer_data
+    external: true
+  monitoring_kuma_data:
+    name: monitoring_kuma_data
+    external: true
+  metrics_grafana_data:
+    name: metrics_grafana_data
+    external: true
+  wikimastered_wikimastered_backups:
+    name: wikimastered_wikimastered_backups
+    external: true
+  trackmania_tm-userdata:
+    name: trackmania_tm-userdata
+    external: true
+  trackmania_pitwall-data:
+    name: trackmania_pitwall-data
+    external: true
+  changedetection_changedetection_data:
+    name: changedetection_changedetection_data
+    external: true
+  satisfactory_satisfactory_data:
+    name: satisfactory_satisfactory_data
+    external: true
