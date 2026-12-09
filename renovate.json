@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Paris",
+  "schedule": ["* 0-6 * * 1"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 0,
+  "labels": ["renovate"],
+  "automerge": false,
+  "dependencyDashboard": {"enabled": true},
+  "packageRules": [
+    {
+      "description": "Nos propres images (sha-…) : la PR de tag vient de la CI de chaque app, pas de Renovate",
+      "matchPackageNames": ["ghcr.io/maksiime/**"],
+      "enabled": false
+    },
+    {
+      "description": "Montées majeures : PR ouverte seulement après approbation dans le tableau de bord (issue « Dependency Dashboard »)",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Fusionner = déployer (Portainer suit main) : jamais de fusion automatique, quel que soit le type de mise à jour",
+      "matchPackageNames": ["**"],
+      "automerge": false
+    }
+  ]
+}
