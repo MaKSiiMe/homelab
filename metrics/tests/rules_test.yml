@@ -157,3 +157,77 @@ tests:
       - eval_time: 230m
         alertname: SN44IndexFige
         exp_alerts: []
+
+  # SN44NouvelElement : un Element apparaît à t = 400 min dans un manifest qui en
+  # avait déjà un. Alerte tant que l'Element est plus récent que 6 h.
+  - name: sn44-nouvel-element
+    interval: 1m
+    input_series:
+      - series: sn44_element_weight{element="manak0/Detect-Person", track="public"}
+        values: "0.05x900"
+      - series: sn44_element_weight{element="manak0/Detect-Nouveau", track="public"}
+        values: "_x399 0.05x500"
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: SN44NouvelElement
+        exp_alerts: []
+      - eval_time: 401m
+        alertname: SN44NouvelElement
+        exp_alerts:
+          - exp_labels: {severity: warning, projet: sn44, element: manak0/Detect-Nouveau, track: public}
+            exp_annotations: {summary: "Nouvel Element SN44 : manak0/Detect-Nouveau (piste public, poids 0.05)"}
+      - eval_time: 770m
+        alertname: SN44NouvelElement
+        exp_alerts: []
+      - eval_time: 401m
+        alertname: SN44ElementRetire
+        exp_alerts: []
+      - eval_time: 401m
+        alertname: SN44PoidsElementModifie
+        exp_alerts: []
+
+  # Démarrage du collecteur : toutes les séries apparaissent en même temps.
+  # Rien il y a 6 h, donc pas de fausse alerte « nouvel Element ».
+  - name: sn44-nouvel-element-demarrage
+    interval: 1m
+    input_series:
+      - series: sn44_element_weight{element="manak0/Detect-Person", track="public"}
+        values: "_x99 0.05x300"
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: SN44NouvelElement
+        exp_alerts: []
+
+  # SN44ElementRetire : un Element disparaît du manifest à t = 400 min.
+  - name: sn44-element-retire
+    interval: 1m
+    input_series:
+      - series: sn44_element_weight{element="manak0/Detect-Person", track="public"}
+        values: "0.05x900"
+      - series: sn44_element_weight{element="manak0/Detect-Ancien", track="public"}
+        values: "0.05x399"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: SN44ElementRetire
+        exp_alerts:
+          - exp_labels: {severity: warning, projet: sn44, element: manak0/Detect-Ancien, track: public}
+            exp_annotations: {summary: "Element SN44 retiré du manifest : manak0/Detect-Ancien"}
+      - eval_time: 780m
+        alertname: SN44ElementRetire
+        exp_alerts: []
+
+  # SN44PoidsElementModifie : le poids passe de 0.05 à 0.1 à t = 400 min.
+  - name: sn44-poids-element
+    interval: 1m
+    input_series:
+      - series: sn44_element_weight{element="manak0/Detect-Person", track="public"}
+        values: "0.05x399 0.1x500"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: SN44PoidsElementModifie
+        exp_alerts:
+          - exp_labels: {severity: info, projet: sn44, element: manak0/Detect-Person, track: public}
+            exp_annotations: {summary: "Poids de l'Element SN44 manak0/Detect-Person passé à 0.1"}
+      - eval_time: 780m
+        alertname: SN44PoidsElementModifie
+        exp_alerts: []

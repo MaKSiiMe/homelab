@@ -18,7 +18,7 @@ name: metrics
 #     dans Portainer, incrémenter aussi `homelab.config-rev`.
 
 x-config-rev: &config-rev
-  homelab.config-rev: "7"
+  homelab.config-rev: "8"
 
 services:
   prometheus:
@@ -462,6 +462,40 @@ configs:
                 projet: sn44
               annotations:
                 summary: "Score a publié un nouveau manifest (Elements ou poids modifiés)"
+
+            # Les trois règles suivantes comparent les Elements du manifest à ceux
+            # d'il y a 6 h (alerte tenue 6 h, puis résolue). Le `and on()` évite
+            # une fausse alerte après un démarrage du collecteur : il faut que les
+            # séries existaient déjà il y a 6 h. Un nouvel Element public est la
+            # meilleure fenêtre de minage (peu de concurrence, le premier commit
+            # gagne les égalités).
+            - alert: SN44NouvelElement
+              expr: |
+                (sn44_element_weight unless on(element) sn44_element_weight offset 6h)
+                and on() (count(sn44_element_weight offset 6h) > 0)
+              labels:
+                severity: warning
+                projet: sn44
+              annotations:
+                summary: "Nouvel Element SN44 : {{ $$labels.element }} (piste {{ $$labels.track }}, poids {{ $$value }})"
+
+            - alert: SN44ElementRetire
+              expr: |
+                (sn44_element_weight offset 6h unless on(element) sn44_element_weight)
+                and on() (count(sn44_element_weight) > 0)
+              labels:
+                severity: warning
+                projet: sn44
+              annotations:
+                summary: "Element SN44 retiré du manifest : {{ $$labels.element }}"
+
+            - alert: SN44PoidsElementModifie
+              expr: sn44_element_weight != on(element, track) (sn44_element_weight offset 6h)
+              labels:
+                severity: info
+                projet: sn44
+              annotations:
+                summary: "Poids de l'Element SN44 {{ $$labels.element }} passé à {{ $$value }}"
 
             - alert: SN44ErreursCollecte
               expr: sum by (source) (increase(sn44_collector_errors_total[1h])) > 50
