@@ -13,6 +13,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `glance/` | `glance` | Page d'accueil : état et liens des services, veille (Hacker News, blogs ML, arXiv), `http://100.124.153.20:8082` |
 | `changedetection/` | `changedetection` | changedetection.io : offres d'emploi ML (API Greenhouse, Lever, Ashby) et autres pages, `http://100.124.153.20:8083` |
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
+| `backrest/` | `backrest` | Backrest (interface de restic) : sauvegarde quotidienne des volumes sans copie ailleurs vers `~/backups/restic`, `http://100.124.153.20:9898` par Tailscale |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -26,6 +27,7 @@ Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack d
 | Kuma est-il vivant ? | cron → healthchecks.io | Discord `#monitoring` (via healthchecks.io) |
 | Prometheus et Alertmanager sont-ils vivants ? | alerte `Watchdog` → healthchecks.io | Discord `#monitoring` (via healthchecks.io) |
 | La sauvegarde MLflow a-t-elle moins de 26 h ? | Uptime Kuma (sonde Docker sur `mlflow-backup`, `unhealthy` sinon) | Discord `#monitoring` |
+| Les sauvegardes restic (Backrest) ont-elles réussi ? | Backrest (crochet « en cas d'erreur » de chaque plan) ; Kuma (sonde Docker sur `backrest`) pour l'interface | Discord `#monitoring` |
 | Le collecteur SN44 tourne-t-il, Score a-t-il changé son manifest ? | Prometheus (job `sn44`, label `projet=sn44`) → Alertmanager | Discord `#sn44` |
 
 ## Limites mémoire : pas de swap
@@ -160,6 +162,40 @@ with mlflow.start_run(run_name="wsl-smoke"):
     mlflow.log_artifact("note.txt")   # envoyé au serveur par HTTP
 PY
 ```
+
+## Stack `backrest`
+
+Backrest est une interface web pour [restic](https://restic.net) : sauvegardes planifiées, rétention, vérification du dépôt, navigation dans les instantanés et restauration. Adresse `http://100.124.153.20:9898`, par Tailscale uniquement, avec le compte Backrest créé à la première visite.
+
+- **Ce qui est sauvegardé** : les volumes montés en lecture seule sous `/sources` (liste et raisons des exclusions en tête de `backrest/compose.yml`) : Minecraft, Portainer, Kuma, Grafana, les sauvegardes du bot WikiMastered, les cartes Trackmania et la base PitWall, changedetection, satisfactory. Environ 1,7 Go au 09/12, dédupliqué par restic.
+- **Pas sauvegardé ici** : la base VoxelPlace (copier les fichiers d'un PostgreSQL vivant ne suffit pas : il faut un `pg_dump`, à faire), MLflow (`mlflow-backup`), les données volumineuses ou régénérables (SN44, Prometheus, Loki, Redis de VoxelPlace).
+- **Où** : dépôt restic dans `~/backups/restic` (disque système sdb ; les volumes Docker sont sur sda). Une panne d'un disque ne perd donc pas les deux copies, mais tout reste sur la même machine : une copie hors site (restic vers un stockage distant) est une étape suivante.
+- **Droits** : Backrest tourne en root dans le conteneur, seul moyen de lire les volumes des autres stacks (propriétaires variés). Les fichiers du dépôt appartiennent donc à root : les supprimer à la main demande `sudo`. Passer par Backrest (forget/prune) pour le ménage.
+- **Configuration** : dépôts, plans, rétention et alertes se règlent dans l'interface et sont stockés dans le volume `backrest_config` (`config.json`), pas dans ce dépôt. **Le mot de passe du dépôt restic est indispensable pour relire les sauvegardes** : le garder dans un gestionnaire de mots de passe, hors du serveur.
+
+### Mise en route (une fois)
+
+1. Avant la fusion, sur s56c : `mkdir -m 700 ~/backups/restic` (Docker ne crée pas le dossier : `create_host_path: false`).
+2. Portainer : créer la stack Git `backrest` (dépôt `MaKSiiMe/homelab`, `main`, `backrest/compose.yml`, GitOps polling 5 min), sans variable.
+3. Première visite de `http://100.124.153.20:9898` : identifiant d'instance `s56c-srv`, puis créer l'utilisateur.
+4. **Repository** « s56c » : URI `/repos/s56c`, mot de passe généré et rangé hors du serveur ; *Prune* hebdomadaire, *Check* hebdomadaire.
+5. **Plan** « volumes » : dépôt s56c, chemin `/sources`, planification quotidienne à 03:30 (Europe/Paris : après mlflow-backup 02:45 UTC et la sauvegarde WikiMastered 04:30), rétention 7 quotidiennes + 4 hebdomadaires.
+6. **Crochets** du plan : sur *Snapshot Error* et *Any Error*, une notification Discord vers la webhook de `#monitoring`.
+7. Lancer le plan une première fois (*Backup Now*), puis vérifier dans l'interface que l'instantané contient bien `/sources/minecraft` et les autres dossiers.
+8. Kuma : sonde Docker sur le conteneur `backrest`.
+
+### Restaurer
+
+Dans l'interface : *Snapshots* → l'instantané → *Restore* vers `/data/restore` (ou télécharger un fichier). Pour remettre un volume en place, arrêter le conteneur concerné, puis copier depuis l'instantané restauré, par exemple pour Kuma :
+
+```bash
+docker stop uptime-kuma
+docker run --rm -v backrest_data:/data:ro -v monitoring_kuma_data:/dest alpine:3.22 \
+  sh -c 'cp -a /data/restore/<chemin>/sources/kuma/. /dest/'
+docker start uptime-kuma
+```
+
+`/sources` étant en lecture seule, Backrest ne peut pas restaurer directement dans un volume : c'est voulu.
 
 ## Stack `glance`
 
