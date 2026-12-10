@@ -179,7 +179,7 @@ PY
 
 Backrest est une interface web pour [restic](https://restic.net) : sauvegardes planifiées, rétention, vérification du dépôt, navigation dans les instantanés et restauration. Adresse `http://100.124.153.20:9898`, par Tailscale uniquement, avec le compte Backrest créé à la première visite.
 
-- **Ce qui est sauvegardé** : les volumes montés en lecture seule sous `/sources` (liste et raisons des exclusions en tête de `backrest/compose.yml`) : Minecraft, Portainer, Kuma, Grafana, les sauvegardes du bot WikiMastered, les cartes Trackmania et la base PitWall, changedetection, satisfactory. Environ 1,7 Go au 09/12, dédupliqué par restic.
+- **Ce qui est sauvegardé** : les volumes montés en lecture seule sous `/sources` (liste et raisons des exclusions en tête de `backrest/compose.yml`) : Minecraft, Portainer, Kuma, Grafana, les cartes Trackmania et la base PitWall, changedetection, satisfactory. Environ 1,7 Go au 09/12, dédupliqué par restic.
 - **Pas sauvegardé ici** : la base VoxelPlace (copier les fichiers d'un PostgreSQL vivant ne suffit pas : il faut un `pg_dump`, à faire), MLflow (`mlflow-backup`), les données volumineuses ou régénérables (SN44, Prometheus, Loki, Redis de VoxelPlace).
 - **Où** : dépôt restic dans `~/backups/restic` (disque système sdb ; les volumes Docker sont sur sda). Une panne d'un disque ne perd donc pas les deux copies, mais tout reste sur la même machine : une copie hors site (restic vers un stockage distant) est une étape suivante.
 - **Droits** : Backrest tourne en root dans le conteneur, seul moyen de lire les volumes des autres stacks (propriétaires variés). Les fichiers du dépôt appartiennent donc à root : les supprimer à la main demande `sudo`. Passer par Backrest (forget/prune) pour le ménage.
@@ -191,7 +191,7 @@ Backrest est une interface web pour [restic](https://restic.net) : sauvegardes p
 2. Portainer : créer la stack Git `backrest` (dépôt `MaKSiiMe/homelab`, `main`, `backrest/compose.yml`, GitOps polling 5 min), sans variable.
 3. Première visite de `http://100.124.153.20:9898` : identifiant d'instance `s56c-srv`, puis créer l'utilisateur.
 4. **Repository** « s56c » : URI `/repos/s56c`, mot de passe généré et rangé hors du serveur ; *Prune* hebdomadaire, *Check* hebdomadaire.
-5. **Plan** « volumes » : dépôt s56c, chemin `/sources`, planification quotidienne à 03:30 (Europe/Paris : après mlflow-backup 02:45 UTC et la sauvegarde WikiMastered 04:30), rétention 7 quotidiennes + 4 hebdomadaires.
+5. **Plan** « volumes » : dépôt s56c, chemin `/sources`, planification quotidienne à 03:30 (Europe/Paris : après mlflow-backup 02:45 UTC), rétention 7 quotidiennes + 4 hebdomadaires.
 6. **Crochets** du plan : sur *Snapshot Error* et *Any Error*, une notification Discord vers la webhook de `#monitoring`.
 7. Lancer le plan une première fois (*Backup Now*), puis vérifier dans l'interface que l'instantané contient bien `/sources/minecraft` et les autres dossiers.
 8. Kuma : sonde Docker sur le conteneur `backrest`.
