@@ -11,8 +11,7 @@ name: backrest
 # Volumes sources montés en lecture seule sous /sources. Exclus volontairement :
 #   - voxelplace_postgres_data : copier les fichiers d'un PostgreSQL vivant ne donne pas une
 #     sauvegarde fiable ; il faut un pg_dump (a-faire, sauvegarde VoxelPlace).
-#   - mlflow_data (mlflow-backup), wikimastered_wikimastered_data (le bot a ses sauvegardes,
-#     elles, incluses via wikimastered_wikimastered_backups).
+#   - mlflow_data (mlflow-backup).
 #   - sn44_sn44_data (10 Go, données du collecteur), metrics_prometheus_data, logs_* et
 #     voxelplace_redis_data (reconstruisible depuis pixel_history) : volumineux ou régénérables.
 
@@ -45,7 +44,6 @@ services:
       - portainer_data:/sources/portainer:ro
       - monitoring_kuma_data:/sources/kuma:ro
       - metrics_grafana_data:/sources/grafana:ro
-      - wikimastered_wikimastered_backups:/sources/wikimastered-backups:ro
       - trackmania_tm-userdata:/sources/trackmania-userdata:ro
       - trackmania_pitwall-data:/sources/pitwall:ro
       - changedetection_changedetection_data:/sources/changedetection:ro
@@ -81,9 +79,6 @@ volumes:
     external: true
   metrics_grafana_data:
     name: metrics_grafana_data
-    external: true
-  wikimastered_wikimastered_backups:
-    name: wikimastered_wikimastered_backups
     external: true
   trackmania_tm-userdata:
     name: trackmania_tm-userdata
