@@ -2,7 +2,8 @@ name: glance
 
 # Glance : page d'accueil du serveur. http://100.124.153.20:8082, Tailscale uniquement, sans authentification.
 # - Page « Serveur » : liens et état des services (requêtes HTTP vers 100.124.153.20, comme un visiteur).
-# - Page « Veille » : Hacker News, blogs ML, arXiv cs.LG. Pas de r/selfhosted : Reddit répond 403 depuis le
+# - Page « Veille » : Hacker News, blogs ML, arXiv cs.LG, selfh.st et versions des outils (widget releases,
+#   API GitHub sans jeton : 60 requêtes/h, cache de 6 h). Pas de r/selfhosted : Reddit répond 403 depuis le
 #   serveur (piste : app-auth avec une application Reddit, voir README).
 # - Aucun accès au socket Docker, aucun volume, aucun secret.
 # - Config en ligne : après toute modification, incrémenter `homelab.config-rev` (Compose ne recrée pas le
@@ -16,7 +17,7 @@ services:
     container_name: glance
     restart: unless-stopped
     labels:
-      homelab.config-rev: "1"
+      homelab.config-rev: "2"
     configs:
       - source: glance_config
         target: /app/config/glance.yml
@@ -137,3 +138,44 @@ configs:
                   feeds:
                     - url: https://rss.arxiv.org/rss/cs.LG
                       title: arXiv
+            - size: small
+              widgets:
+                # Self-Host Weekly le vendredi + articles ; le flux gratuit ne donne que titre et accroche.
+                - type: rss
+                  title: Self-hosting
+                  cache: 6h
+                  limit: 10
+                  collapse-after: 5
+                  feeds:
+                    - url: https://selfh.st/rss/
+                      title: selfh.st
+                - type: releases
+                  title: Versions en place
+                  cache: 6h
+                  collapse-after: 5
+                  show-source-icon: true
+                  repositories:
+                    - glanceapp/glance
+                    - louislam/uptime-kuma
+                    - grafana/grafana
+                    - prometheus/prometheus
+                    - grafana/loki
+                    - grafana/alloy
+                    - portainer/portainer
+                    - itzg/mc-router
+                    - garethgeorge/backrest
+                    - dgtlmoon/changedetection.io
+                    - amir20/dozzle
+                # Outils en attente dans les idées du coffre (Arize Phoenix exclu : tags des paquets clients).
+                - type: releases
+                  title: Versions à surveiller
+                  cache: 6h
+                  collapse-after: 6
+                  show-source-icon: true
+                  repositories:
+                    - moghtech/komodo
+                    - pocket-id/pocket-id
+                    - AdguardTeam/AdGuardHome
+                    - netalertx/NetAlertX
+                    - restic/restic
+                    - k3s-io/k3s
