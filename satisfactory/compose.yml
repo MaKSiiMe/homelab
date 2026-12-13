@@ -10,12 +10,12 @@ name: satisfactory
 # VoxelPlace) vers 127.0.0.1:8090 :
 #   sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8090
 #
-# La progression partagée (une save lue dans le navigateur, quelques Ko) est dans le
+# La progression (une save lue dans le navigateur) et les usines enregistrées sont dans le
 # volume satisfactory_data.
 
 services:
   satisfactory-calc:
-    image: ghcr.io/maksiime/satisfactory-calc:sha-0e6c91b
+    image: ghcr.io/maksiime/satisfactory-calc:sha-8a5975d
     container_name: satisfactory-calc
     restart: unless-stopped
     labels:
