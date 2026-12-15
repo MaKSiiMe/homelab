@@ -15,7 +15,7 @@ name: satisfactory
 
 services:
   satisfactory-calc:
-    image: ghcr.io/maksiime/satisfactory-calc:sha-c9b094a
+    image: ghcr.io/maksiime/satisfactory-calc:sha-8a6a725
     container_name: satisfactory-calc
     restart: unless-stopped
     labels:
