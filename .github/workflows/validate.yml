@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs, glance, changedetection, backrest]
+        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs, glance, changedetection, backrest, jellyfin]
     steps:
       - uses: actions/checkout@v5
       - name: docker compose config
@@ -138,6 +138,33 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/logs/config.alloy:/etc/alloy/config.alloy:ro" \
             "$ALLOY_IMAGE" validate /etc/alloy/config.alloy
+
+  # Jellyfin tourne en lecture seule, sans capacité et sans root : seul un vrai démarrage montre qu'une
+  # nouvelle version le supporte (droits des volumes, écriture hors de /config, /cache et /tmp).
+  jellyfin-demarrage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Démarrer la stack et attendre « healthy »
+        working-directory: jellyfin
+        run: |
+          # L'IP Tailscale n'existe pas sur le runner : aucun port publié pour le test.
+          printf 'services:\n  jellyfin:\n    ports: !reset []\n' > "$RUNNER_TEMP/ci.yml"
+          docker compose -f compose.yml -f "$RUNNER_TEMP/ci.yml" up -d --wait --wait-timeout 240
+
+      - name: Vérifier l'API, l'utilisateur et les médias en lecture seule
+        run: |
+          docker exec jellyfin curl -fsS http://localhost:8096/System/Info/Public | jq -e '.Version'
+          test "$(docker exec jellyfin id -u)" = 1000
+          docker run --rm -v jellyfin_media:/media alpine:3.22 sh -c 'mkdir -p /media/films && echo ok > /media/films/test'
+          docker exec jellyfin cat /media/films/test
+          if docker exec jellyfin touch /media/films/interdit; then echo "::error::/media est modifiable"; exit 1; fi
+          docker stats --no-stream jellyfin
+
+      - name: Journaux
+        if: always()
+        run: docker logs jellyfin 2>&1 | tail -60
 
   # Config en ligne de Glance, vérifiée par le binaire de l'image épinglée (sous-commande config:validate).
   glance-config:

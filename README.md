@@ -14,6 +14,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `changedetection/` | `changedetection` | changedetection.io : offres d'emploi ML (API Greenhouse, Lever, Ashby) et autres pages, `http://100.124.153.20:8083` |
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 | `backrest/` | `backrest` | Backrest (interface de restic) : sauvegarde quotidienne des volumes sans copie ailleurs vers `~/backups/restic`, `http://100.124.153.20:9898` par Tailscale |
+| `jellyfin/` | `jellyfin` | Jellyfin : films et séries, `http://100.124.153.20:8096` par Tailscale |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -208,6 +209,29 @@ docker start uptime-kuma
 ```
 
 `/sources` étant en lecture seule, Backrest ne peut pas restaurer directement dans un volume : c'est voulu.
+
+## Stack `jellyfin`
+
+Films et séries sur `http://100.124.153.20:8096`, par Tailscale uniquement, sans variable Portainer. Le serveur envoie les fichiers tels quels (lecture directe) : c'est l'appareil qui décode. Sur le Legion, utiliser l'application Jellyfin pour Windows plutôt que le navigateur, qui oblige plus souvent le serveur à convertir.
+
+- **Pas d'iGPU** : Ivy Bridge n'accélère ni HEVC ni AV1, et la lecture directe n'en a pas besoin. S'il en faut un jour : l'iGPU Intel est `/dev/dri/by-path/pci-0000:00:02.0-render` (`renderD129` au 16/12 ; `renderD128` est la GT 740M).
+- **Durcissement** : utilisateur 1000, racine et médias en lecture seule, aucune capacité. Jellyfin ne peut donc ni supprimer un média, ni écrire d'affiches à côté des fichiers. Le job CI `jellyfin-demarrage` vérifie que l'image démarre ainsi.
+- **Volume de médias provisoire** : `jellyfin_media` est sur le SSD partagé avec tout Docker. S'en tenir à quelques fichiers de test, 20 Go au plus (aucun quota ne l'impose). Un disque dédié le remplacera avant les téléchargements automatiques.
+- **Sauvegarde** : `jellyfin_config` (comptes, bibliothèques, historique de lecture) n'est pas encore dans Backrest. À ajouter une fois la stack créée : un volume externe absent empêcherait `backrest` de démarrer.
+
+### Mise en route (une fois)
+
+1. Portainer, juste après la fusion : créer la stack Git `jellyfin` (dépôt `MaKSiiMe/homelab`, `main`, `jellyfin/compose.yml`, GitOps polling 5 min), sans variable.
+2. Ouvrir `http://100.124.153.20:8096` **tout de suite** et créer le compte administrateur : d'ici là, l'assistant est ouvert à tout le tailnet.
+3. Copier un ou deux films depuis le WSL, rangés en `films/Titre (Année)/Titre (Année).mkv` (séries : `series/Titre (Année)/Season 01/Titre S01E01.mkv`) :
+
+   ```bash
+   tar cf - -C <dossier qui contient films/> films | ssh s56c 'docker run --rm -i -v jellyfin_media:/media alpine:3.22 tar xf - -C /media'
+   ```
+
+4. Tableau de bord → Bibliothèques : `/media/films` (Films) et `/media/series` (Séries).
+5. Lancer un film sur le Legion : le tableau de bord doit afficher « Lecture directe ».
+6. Kuma : sonde HTTP sur `http://100.124.153.20:8096/health`.
 
 ## Stack `glance`
 
