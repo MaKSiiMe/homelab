@@ -17,7 +17,7 @@ services:
     container_name: glance
     restart: unless-stopped
     labels:
-      homelab.config-rev: "2"
+      homelab.config-rev: "3"
     configs:
       - source: glance_config
         target: /app/config/glance.yml
@@ -81,6 +81,10 @@ configs:
                       url: http://100.124.153.20:8080
                     - title: changedetection.io
                       url: http://100.124.153.20:8083
+                    - title: Jellyfin
+                      url: http://100.124.153.20:8096
+                      check-url: http://100.124.153.20:8096/health
+                      icon: si:jellyfin
                     - title: VoxelPlace
                       url: https://s56c-srv.tailedae07.ts.net
                     - title: Satisfactory
@@ -166,6 +170,7 @@ configs:
                     - garethgeorge/backrest
                     - dgtlmoon/changedetection.io
                     - amir20/dozzle
+                    - jellyfin/jellyfin
                 # Outils en attente dans les idées du coffre (Arize Phoenix exclu : tags des paquets clients).
                 - type: releases
                   title: Versions à surveiller
