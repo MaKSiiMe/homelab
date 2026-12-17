@@ -246,6 +246,66 @@ configs:
                           url: http://100.124.153.20:8080
                           icon: si:rust
 
+                # Trackmania : état public de PitWall (/api/state). Minecraft : présence du conteneur dans cAdvisor
+                # (minecraft-paper est arrêté par mc-router après 10 min sans joueur, et relancé à la connexion).
+                - type: custom-api
+                  title: Serveurs de jeu
+                  cache: 1m
+                  url: http://100.124.153.20:8080/api/state
+                  subrequests:
+                    conteneurs:
+                      url: http://100.124.153.20:9090/api/v1/query
+                      parameters:
+                        query: >-
+                          label_replace(container_memory_working_set_bytes{name="trackmania"}, "k", "tm_mem", "", "")
+                          or label_replace(container_spec_memory_limit_bytes{name="trackmania"} > 0, "k", "tm_lim", "", "")
+                          or label_replace(container_memory_working_set_bytes{name="minecraft-paper"}, "k", "mc_mem", "", "")
+                          or label_replace(container_spec_memory_limit_bytes{name="minecraft-paper"} > 0, "k", "mc_lim", "", "")
+                          or label_replace(time() - container_start_time_seconds{name="minecraft-paper"}, "k", "mc_age", "", "")
+                          or label_replace(container_memory_working_set_bytes{name="mc-router"}, "k", "router", "", "")
+                  template: |
+                    {{ $$c := (.Subrequest "conteneurs").JSON }}
+                    <ul class="list list-gap-14">
+                      <li>
+                        <div class="flex justify-between items-center gap-10">
+                          <span class="size-h4 color-highlight">Trackmania</span>
+                          {{ if not (.JSON.Bool "connected") }}
+                          <span class="color-negative size-h5">PitWall déconnecté du serveur</span>
+                          {{ else if .JSON.Exists "cup.id" }}
+                          <span class="color-negative size-h5">cup en cours · {{ .JSON.String "cup.status" }}</span>
+                          {{ else }}
+                          <span class="color-positive size-h5">en ligne · {{ len (.JSON.Array "players") }} joueur(s)</span>
+                          {{ end }}
+                        </div>
+                        <ul class="list-horizontal-text size-h5">
+                          {{ if .JSON.Exists "map.Name" }}<li class="text-truncate">{{ .JSON.String "map.Name" | replaceMatches `\$$([0-9a-fA-F]{3}|.)` "" | trimSpace }}</li>{{ end }}
+                          <li>{{ .JSON.String "script" | replaceMatches `^.*/TM_|_Online.*$$` "" }}</li>
+                          {{ if $$c.Exists `data.result.#(metric.k=="tm_mem")` }}
+                          <li>{{ div ($$c.Float `data.result.#(metric.k=="tm_mem").value.1`) 1048576 | printf "%.0f" }} Mo{{ if $$c.Exists `data.result.#(metric.k=="tm_lim")` }} / {{ div ($$c.Float `data.result.#(metric.k=="tm_lim").value.1`) 1048576 | printf "%.0f" }} Mo{{ else }} · sans limite{{ end }}</li>
+                          {{ end }}
+                        </ul>
+                        {{ range .JSON.Array "players" }}{{ if not (.Bool "spectator") }}<span class="size-h5 color-subdue">{{ .String "nickname" | replaceMatches `\$$([0-9a-fA-F]{3}|.)` "" }} </span>{{ end }}{{ end }}
+                      </li>
+                      <li>
+                        <div class="flex justify-between items-center gap-10">
+                          <span class="size-h4 color-highlight">Minecraft (VoxelPlace)</span>
+                          {{ if $$c.Exists `data.result.#(metric.k=="mc_mem")` }}
+                          <span class="color-positive size-h5">en marche</span>
+                          {{ else if $$c.Exists `data.result.#(metric.k=="router")` }}
+                          <span class="size-h5">en veille · réveil à la connexion</span>
+                          {{ else }}
+                          <span class="color-negative size-h5">mc-router arrêté</span>
+                          {{ end }}
+                        </div>
+                        {{ if $$c.Exists `data.result.#(metric.k=="mc_mem")` }}
+                        <ul class="list-horizontal-text size-h5">
+                          <li>{{ div ($$c.Float `data.result.#(metric.k=="mc_mem").value.1`) 1048576 | printf "%.0f" }} Mo / {{ div ($$c.Float `data.result.#(metric.k=="mc_lim").value.1`) 1048576 | printf "%.0f" }} Mo</li>
+                          <li>démarré il y a {{ div ($$c.Float `data.result.#(metric.k=="mc_age").value.1`) 60 | printf "%.0f" }} min</li>
+                        </ul>
+                        {{ end }}
+                      </li>
+                    </ul>
+
                 # Mémoire réelle des conteneurs (cAdvisor, working set) rapportée à leur mem_limit quand il y en a un.
                 - type: custom-api
                   title: Mémoire des conteneurs
