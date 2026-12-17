@@ -662,3 +662,88 @@ configs:
                       </li>
                       {{ end }}
                     </ul>
+
+        # Métriques du collecteur sn44 (stack sn44) lues dans Prometheus ; SN44 en veille, collecteur actif.
+        - name: Bittensor
+          columns:
+            - size: small
+              widgets:
+                - type: custom-api
+                  title: SN44
+                  title-url: https://taostats.io/subnets/44
+                  cache: 5m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: >-
+                      label_replace(sn44_alpha_price_tao, "k", "prix", "", "")
+                      or label_replace(sn44_registration_cost_tao, "k", "inscription", "", "")
+                      or label_replace(sn44_miners_paid, "k", "payes", "", "")
+                      or label_replace(sn44_inactive_miners, "k", "inactifs", "", "")
+                      or label_replace(sn44_metagraph_block, "k", "bloc", "", "")
+                      or label_replace(time() - min(sn44_collector_last_success_timestamp_seconds), "k", "fraicheur", "", "")
+                      or label_replace(sum(increase(sn44_collector_errors_total[1h])), "k", "erreurs", "", "")
+                  template: |
+                    {{ $$fraicheur := .JSON.Float `data.result.#(metric.k=="fraicheur").value.1` }}
+                    <ul class="list list-gap-8">
+                      <li class="flex justify-between"><span>Prix alpha</span><span class="color-highlight">{{ .JSON.Float `data.result.#(metric.k=="prix").value.1` | printf "%.5f" }} τ</span></li>
+                      <li class="flex justify-between"><span>Inscription</span><span class="color-highlight">{{ .JSON.Float `data.result.#(metric.k=="inscription").value.1` | printf "%.3f" }} τ</span></li>
+                      <li class="flex justify-between"><span>Mineurs payés</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="payes").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Mineurs inactifs</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="inactifs").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Bloc du métagraphe</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="bloc").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Collecteur</span><span class="{{ if gt $$fraicheur 3600.0 }}color-negative{{ else }}color-positive{{ end }}">il y a {{ div $$fraicheur 60 | printf "%.0f" }} min</span></li>
+                      <li class="flex justify-between"><span>Erreurs (1 h)</span><span class="{{ if gt (.JSON.Float `data.result.#(metric.k=="erreurs").value.1`) 0.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ .JSON.Float `data.result.#(metric.k=="erreurs").value.1` | printf "%.0f" }}</span></li>
+                    </ul>
+                - type: releases
+                  title: Versions
+                  cache: 6h
+                  show-source-icon: true
+                  repositories:
+                    - opentensor/bittensor
+                    - opentensor/subtensor
+                - type: bookmarks
+                  groups:
+                    - title: Liens
+                      links:
+                        - title: Taostats SN44
+                          url: https://taostats.io/subnets/44
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+            - size: full
+              widgets:
+                - type: custom-api
+                  title: Mineurs récompensés (alpha par jour)
+                  cache: 10m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: sort_desc(sn44_miner_daily_rewards_alpha)
+                  subrequests:
+                    incitation:
+                      url: http://100.124.153.20:9090/api/v1/query
+                      parameters:
+                        query: sn44_miner_incentive
+                  template: |
+                    {{ $$inc := .Subrequest "incitation" }}
+                    <ul class="list list-gap-8 collapsible-container" data-collapse-after="8">
+                      {{ range .JSON.Array "data.result" }}
+                      {{ $$uid := .String "metric.uid" }}
+                      <li class="flex justify-between gap-10">
+                        <a class="color-highlight" href="https://taostats.io/hotkey/{{ .String "metric.hotkey" }}" target="_blank" rel="noreferrer">UID {{ $$uid }}</a>
+                        <span>{{ .Float "value.1" | printf "%.1f" }} α · incitation {{ $$inc.JSON.Float (printf "data.result.#(metric.uid==%q).value.1" $$uid) | mul 100 | printf "%.1f" }} %</span>
+                      </li>
+                      {{ end }}
+                    </ul>
+                - type: custom-api
+                  title: Gagnants par élément
+                  cache: 10m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: sn44_winner == 1
+                  template: |
+                    <ul class="list list-gap-8">
+                      {{ range sortByString "metric.element" "asc" (.JSON.Array "data.result") }}
+                      <li class="flex justify-between gap-10">
+                        <span class="text-truncate">{{ .String "metric.element" }}</span>
+                        <a class="shrink-0 color-subdue" href="https://taostats.io/hotkey/{{ .String "metric.hotkey" }}" target="_blank" rel="noreferrer">{{ slice (.String "metric.hotkey") 0 8 }}…</a>
+                      </li>
+                      {{ end }}
+                    </ul>
