@@ -10,7 +10,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
 | `logs/` | `logs` | Loki et Alloy : logs des conteneurs et de journald dans Grafana (Explore, source « Loki »), 7 jours |
-| `glance/` | `glance` | Page d'accueil : état et liens des services, veille (Hacker News, blogs ML, arXiv), `http://100.124.153.20:8082` |
+| `glance/` | `glance` | Page d'accueil : santé de l'hôte, alertes, services, projets, veille, jeux, SN44, `http://100.124.153.20:8082` |
 | `changedetection/` | `changedetection` | changedetection.io : offres d'emploi ML (API Greenhouse, Lever, Ashby) et autres pages, `http://100.124.153.20:8083` |
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 | `backrest/` | `backrest` | Backrest (interface de restic) : sauvegarde quotidienne des volumes sans copie ailleurs vers `~/backups/restic`, `http://100.124.153.20:9898` par Tailscale |
@@ -235,25 +235,26 @@ Films et séries sur `http://100.124.153.20:8096`, par Tailscale uniquement, san
 
 ## Stack `glance`
 
-Page d'accueil `http://100.124.153.20:8082`, par Tailscale, sans authentification. Glance `v0.8.8`, config en ligne dans le compose (incrémenter `homelab.config-rev` après modification). **Pas de `$`** dans la config : Glance comme Compose interprètent `${…}`.
+Page d'accueil `http://100.124.153.20:8082`, par Tailscale, sans authentification. Glance `v0.8.8`, config en ligne dans le compose (incrémenter `homelab.config-rev` après modification). Les variables des templates Go s'écrivent `$$x` (Compose rend `$x`) ; jamais `${…}`, que Glance comme Compose interprètent.
 
-- **Page « Serveur »**
-  - Widget `monitor`, vérifié toutes les minutes. Glance interroge chaque service par `100.124.153.20` (ou par l'URL Funnel), comme un visiteur.
-    - Portainer a `allow-insecure` (certificat autosigné).
-    - Satisfactory a `alt-status-codes: [401]` : protégé par une clé, il répond 401 quand il est en ligne.
-  - Minecraft et Trackmania ne parlent pas HTTP : ils restent surveillés par Kuma.
-  - Ajouter un service : une entrée `sites`, en vérifiant d'abord l'URL depuis un conteneur, par exemple `docker run --rm alpine:3.22 wget -S -O /dev/null <url>`.
-- **Page « Veille »**
-  - Hacker News ;
-  - blogs ML : Hugging Face, Google Research, Google DeepMind, BAIR, Lilian Weng, Simon Willison ;
-  - arXiv cs.LG, dans un widget à part limité à 20 articles ;
-  - cache de 1 h pour les flux.
-- **Pas de r/selfhosted** : Reddit répond 403 aux requêtes non authentifiées venant du serveur. Pour l'ajouter : une application Reddit de type « script », puis `app-auth` dans le widget `reddit`. L'ID et le secret iraient en variables Portainer, passées en variables d'environnement (écrites `$${VAR}` dans le compose).
-- **Aucun accès au socket Docker**, aucun volume, aucun secret.
+- **Accueil** (première page, page de démarrage du navigateur) : recherche DuckDuckGo avec raccourcis (`!gh`, `!yt`, `!hf`, `!crates`, `!pypi`, `!mdn`, `!wiki`), horloge, météo de Bordeaux, calendrier, favoris.
+- **Serveur**
+  - **Santé** : CPU, charge, RAM, swap, disques `/` et `/var/lib/docker`, températures CPU et SSD, uptime. Une seule requête Prometheus : chaque série porte une étiquette `k` (`label_replace`), lue ensuite par un chemin gjson (``.JSON.Float `data.result.#(metric.k=="cpu").value.1` ``).
+  - **Alertes** : `GET /api/v2/alerts` d'Alertmanager, filtre `alertname!="Watchdog"`, hors silences et inhibitions.
+  - **Mémoire des conteneurs** : top 10 de `container_memory_working_set_bytes` (cAdvisor), rapporté à `container_spec_memory_limit_bytes`.
+  - Trois widgets `monitor` (Observabilité, Outils, Apps), vérifiés toutes les minutes. Glance interroge chaque service par `100.124.153.20` (ou par l'URL Funnel), comme un visiteur. Portainer a `allow-insecure` (certificat autosigné) ; Satisfactory a `alt-status-codes: [401]` (protégé par une clé, il répond 401 quand il est en ligne). Ajouter un service : une entrée `sites`, en vérifiant d'abord l'URL depuis un conteneur, par exemple `docker run --rm alpine:3.22 wget -S -O /dev/null <url>`.
+  - PR ouvertes et derniers commits de `homelab` (widget `repository`).
+- **Projets** : widgets `repository` de VoxelPlace et PitWall, trois dernières exécutions de CI de VoxelPlace, PitWall et homelab, état des apps. satisfactory-calc est privé : lien seul (il faudrait un jeton GitHub).
+- **Veille** : Hacker News, Lobsters (`ai`, `ml`, `rust`, `devops`), blogs ML (Hugging Face, Google Research, Google DeepMind, BAIR, Lilian Weng, Simon Willison ; cache 1 h), papiers du jour de Hugging Face triés par votes (`/api/daily_papers`, à la place d'arXiv cs.LG, trop volumineux), selfh.st, versions des outils en place, de dev et à surveiller.
+- **Jeux** : Minecraft et Trackmania ne parlent pas HTTP ; leur état vient de la page de statut publique `jeux` de Kuma (`/api/status-page/jeux` et `/api/status-page/heartbeat/jeux`). Pour en ajouter : Kuma › Pages de statut › `jeux`, y mettre la sonde. Jeux gratuits d'Epic et promos Steam en euros.
+- **Bittensor** : métriques `sn44_*` du collecteur dans Prometheus (prix alpha, inscription, mineurs, fraîcheur et erreurs du collecteur, récompenses par UID, gagnants par élément), versions de bittensor et subtensor.
+- **API GitHub sans jeton** : 60 requêtes/h pour tout Glance. Au pire environ 40 requêtes/h (`repository` 30 min, CI 15 min, `releases` 6 h) ; un widget de plus qui interroge GitHub doit garder une longue durée de cache.
+- **Pas de r/selfhosted** : Reddit répond 403 aux requêtes non authentifiées venant du serveur, et `search` exige `app-auth` depuis la v0.8.7. Pour l'ajouter : une application Reddit de type « script », puis `app-auth` dans le widget `reddit`. L'ID et le secret iraient en variables Portainer, passées en variables d'environnement (écrites `$${VAR}` dans le compose).
+- **Aucun accès au socket Docker**, aucun volume, aucun secret : Prometheus, Alertmanager et la page de statut de Kuma se lisent sans authentification sur le Tailnet. Backrest n'est pas affiché : son API exige une authentification.
 - **Pas de `read_only`** : Compose refuse de copier une config `content` dans un service en lecture seule (voir la stack `logs`).
 - **Healthcheck** : `wget --spider` sur `/api/healthz`. L'image finale est alpine, donc `wget` vient de busybox. L'endpoint renvoie 200 avec un corps vide : la sonde Kuma est une sonde HTTP simple, sans mot-clé.
-- **Mémoire** : 128m au départ, 26 Mio mesurés au test du 08/12.
-- **CI** : `glance config:validate`, avec l'image épinglée.
+- **Mémoire** : 128m au départ, 26 Mio mesurés au test du 08/12, 38 Mio le 17/12 (avant les six pages).
+- **CI** : `glance config:validate`, avec l'image épinglée. Tester un template en local : binaire de la release, `glance --config glance.yml` puis `curl http://localhost:8080/api/pages/<page>/content/` (le WSL atteint le Tailnet).
 
 ## Stack `changedetection`
 
