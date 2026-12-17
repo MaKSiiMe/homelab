@@ -41,6 +41,99 @@ configs:
         port: 8080
 
       pages:
+        # Première page = page d'accueil du navigateur.
+        - name: Accueil
+          head-widgets:
+            - type: search
+              search-engine: duckduckgo
+              autofocus: true
+              new-tab: true
+              placeholder: Rechercher (!gh, !yt, !hf, !crates, !pypi, !mdn, !wiki)
+              bangs:
+                - title: GitHub
+                  shortcut: "!gh"
+                  url: https://github.com/search?q={QUERY}&type=repositories
+                - title: YouTube
+                  shortcut: "!yt"
+                  url: https://www.youtube.com/results?search_query={QUERY}
+                - title: Hugging Face
+                  shortcut: "!hf"
+                  url: https://huggingface.co/search/full-text?q={QUERY}
+                - title: crates.io
+                  shortcut: "!crates"
+                  url: https://crates.io/search?q={QUERY}
+                - title: PyPI
+                  shortcut: "!pypi"
+                  url: https://pypi.org/search/?q={QUERY}
+                - title: MDN
+                  shortcut: "!mdn"
+                  url: https://developer.mozilla.org/fr/search?q={QUERY}
+                - title: Wikipédia
+                  shortcut: "!wiki"
+                  url: https://fr.wikipedia.org/w/index.php?search={QUERY}
+          columns:
+            - size: small
+              widgets:
+                - type: clock
+                  hour-format: 24h
+                  timezones:
+                    - timezone: Europe/Paris
+                      label: Paris
+                - type: weather
+                  location: Bordeaux, France
+                  units: metric
+                  hour-format: 24h
+                - type: calendar
+                  first-day-of-week: monday
+            - size: full
+              widgets:
+                - type: bookmarks
+                  groups:
+                    - title: Serveur
+                      links:
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+                          icon: si:grafana
+                        - title: Uptime Kuma
+                          url: http://100.124.153.20:3001
+                          icon: si:uptimekuma
+                        - title: Portainer
+                          url: https://100.124.153.20:9443
+                          icon: si:portainer
+                        - title: Dozzle
+                          url: http://100.124.153.20:8081
+                          icon: si:docker
+                        - title: Jellyfin
+                          url: http://100.124.153.20:8096
+                          icon: si:jellyfin
+                        - title: MLflow
+                          url: http://100.124.153.20:5050
+                          icon: si:mlflow
+                    - title: Dev
+                      links:
+                        - title: GitHub
+                          url: https://github.com/MaKSiiMe
+                          icon: si:github
+                        - title: Pull requests
+                          url: https://github.com/pulls
+                          icon: si:github
+                        - title: Claude
+                          url: https://claude.ai
+                          icon: si:claude
+                        - title: Hugging Face
+                          url: https://huggingface.co
+                          icon: si:huggingface
+                    - title: Projets
+                      links:
+                        - title: VoxelPlace
+                          url: https://s56c-srv.tailedae07.ts.net
+                        - title: satisfactory-calc
+                          url: https://s56c-srv.tailedae07.ts.net:8443
+                        - title: PitWall
+                          url: http://100.124.153.20:8080
+                        - title: Taostats SN44
+                          url: https://taostats.io/subnets/44
+
         - name: Serveur
           columns:
             - size: small
