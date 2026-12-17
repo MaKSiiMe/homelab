@@ -352,18 +352,13 @@ configs:
             - size: full
               widgets:
                 - type: hacker-news
-                  limit: 15
-                  collapse-after: 5
-                - type: lobsters
-                  tags: [ai, ml, rust, devops]
-                  sort-by: hot
-                  limit: 15
+                  limit: 10
                   collapse-after: 5
                 - type: rss
                   title: ML
                   cache: 1h
-                  limit: 30
-                  collapse-after: 10
+                  limit: 15
+                  collapse-after: 5
                   feeds:
                     - url: https://huggingface.co/blog/feed.xml
                       title: Hugging Face
@@ -386,9 +381,9 @@ configs:
                   cache: 2h
                   url: https://huggingface.co/api/daily_papers
                   parameters:
-                    limit: "50"
+                    limit: "30"
                   template: |
-                    <ul class="list list-gap-14 collapsible-container" data-collapse-after="8">
+                    <ul class="list list-gap-14 collapsible-container" data-collapse-after="6">
                       {{ range sortByInt "paper.upvotes" "desc" (.JSON.Array "") }}
                       <li>
                         <a class="size-title-dynamic color-primary-if-not-visited" href="https://huggingface.co/papers/{{ .String "paper.id" }}" target="_blank" rel="noreferrer">{{ .String "title" }}</a>
@@ -407,13 +402,13 @@ configs:
                 - type: rss
                   title: Self-hosting
                   cache: 6h
-                  limit: 10
-                  collapse-after: 5
+                  limit: 6
+                  collapse-after: 3
                   feeds:
                     - url: https://selfh.st/rss/
                       title: selfh.st
                 - type: releases
-                  title: Versions en place
+                  title: Versions
                   cache: 6h
                   collapse-after: 5
                   show-source-icon: true
@@ -430,19 +425,12 @@ configs:
                     - dgtlmoon/changedetection.io
                     - amir20/dozzle
                     - jellyfin/jellyfin
-                - type: releases
-                  title: Outils de dev
-                  cache: 6h
-                  collapse-after: 3
-                  show-source-icon: true
-                  repositories:
                     - anthropics/claude-code
-                    - rust-lang/rust
                 # Outils en attente dans les idées du coffre (Arize Phoenix exclu : tags des paquets clients).
                 - type: releases
                   title: Versions à surveiller
                   cache: 6h
-                  collapse-after: 6
+                  collapse-after: 3
                   show-source-icon: true
                   repositories:
                     - moghtech/komodo
