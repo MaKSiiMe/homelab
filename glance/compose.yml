@@ -7,8 +7,8 @@ name: glance
 #   serveur (piste : app-auth avec une application Reddit, voir README).
 # - Aucun accès au socket Docker, aucun volume, aucun secret.
 # - Config en ligne : après toute modification, incrémenter `homelab.config-rev` (Compose ne recrée pas le
-#   conteneur quand seul le contenu d'une config change). Pas de `$` dans la config : Glance comme Compose
-#   interprètent `${…}`.
+#   conteneur quand seul le contenu d'une config change). Variables des templates Go écrites `$$x` (Compose
+#   rend `$x`) ; jamais `${…}`, que Glance comme Compose interprètent.
 # - Pas de `read_only` : Compose refuse de copier une config `content` dans un service en lecture seule.
 
 services:
@@ -17,7 +17,7 @@ services:
     container_name: glance
     restart: unless-stopped
     labels:
-      homelab.config-rev: "3"
+      homelab.config-rev: "4"
     configs:
       - source: glance_config
         target: /app/config/glance.yml
@@ -43,68 +43,227 @@ configs:
       pages:
         - name: Serveur
           columns:
-            - size: full
-              widgets:
-                # Vérifié depuis un conteneur du réseau par défaut (comme Glance) le 08/12.
-                - type: monitor
-                  title: Services
-                  cache: 1m
-                  sites:
-                    - title: Grafana
-                      url: http://100.124.153.20:3000
-                      check-url: http://100.124.153.20:3000/api/health
-                      icon: si:grafana
-                    - title: Uptime Kuma
-                      url: http://100.124.153.20:3001
-                      icon: si:uptimekuma
-                    - title: Prometheus
-                      url: http://100.124.153.20:9090
-                      check-url: http://100.124.153.20:9090/-/healthy
-                      icon: si:prometheus
-                    - title: Alertmanager
-                      url: http://100.124.153.20:9093
-                      check-url: http://100.124.153.20:9093/-/healthy
-                      icon: si:prometheus
-                    - title: Dozzle
-                      url: http://100.124.153.20:8081
-                      check-url: http://100.124.153.20:8081/healthcheck
-                      icon: si:docker
-                    - title: Portainer
-                      url: https://100.124.153.20:9443
-                      allow-insecure: true   # certificat autosigné
-                      icon: si:portainer
-                    - title: MLflow
-                      url: http://100.124.153.20:5050
-                      check-url: http://100.124.153.20:5050/health
-                      icon: si:mlflow
-                    - title: PitWall
-                      url: http://100.124.153.20:8080
-                    - title: changedetection.io
-                      url: http://100.124.153.20:8083
-                    - title: Jellyfin
-                      url: http://100.124.153.20:8096
-                      check-url: http://100.124.153.20:8096/health
-                      icon: si:jellyfin
-                    - title: VoxelPlace
-                      url: https://s56c-srv.tailedae07.ts.net
-                    - title: Satisfactory
-                      url: https://s56c-srv.tailedae07.ts.net:8443
-                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
             - size: small
               widgets:
+                # État de l'hôte lu dans Prometheus (node_exporter, smartctl) : une seule requête dont chaque série
+                # porte une étiquette `k`, lue ensuite par chemin gjson. Sans secret : Prometheus est ouvert sur le Tailnet.
+                - type: custom-api
+                  title: Santé
+                  title-url: http://100.124.153.20:3000
+                  cache: 1m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: >-
+                      label_replace(100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))), "k", "cpu", "", "")
+                      or label_replace(node_load1, "k", "load1", "", "")
+                      or label_replace(100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes), "k", "ram", "", "")
+                      or label_replace(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes, "k", "ramused", "", "")
+                      or label_replace(node_memory_MemTotal_bytes, "k", "ramtotal", "", "")
+                      or label_replace(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes, "k", "swap", "", "")
+                      or label_replace(100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}), "k", "root", "", "")
+                      or label_replace(node_filesystem_avail_bytes{mountpoint="/"}, "k", "rootfree", "", "")
+                      or label_replace(100 * (1 - node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"}), "k", "docker", "", "")
+                      or label_replace(node_filesystem_avail_bytes{mountpoint="/var/lib/docker"}, "k", "dockerfree", "", "")
+                      or label_replace(max(node_hwmon_temp_celsius{chip="platform_coretemp_0"}), "k", "tcpu", "", "")
+                      or label_replace(max(smartctl_device_temperature), "k", "tssd", "", "")
+                      or label_replace(time() - node_boot_time_seconds, "k", "uptime", "", "")
+                  template: |
+                    {{ if ne (.JSON.String "status") "success" }}
+                    <p class="color-negative">Prometheus ne répond pas</p>
+                    {{ else }}
+                    {{ $$cpu := .JSON.Float `data.result.#(metric.k=="cpu").value.1` }}
+                    {{ $$ram := .JSON.Float `data.result.#(metric.k=="ram").value.1` }}
+                    {{ $$root := .JSON.Float `data.result.#(metric.k=="root").value.1` }}
+                    {{ $$docker := .JSON.Float `data.result.#(metric.k=="docker").value.1` }}
+                    {{ $$tcpu := .JSON.Float `data.result.#(metric.k=="tcpu").value.1` }}
+                    {{ $$tssd := .JSON.Float `data.result.#(metric.k=="tssd").value.1` }}
+                    {{ $$go := 1073741824.0 }}
+                    <div class="flex justify-between size-h5 margin-bottom-10">
+                      <span>s56c-srv</span>
+                      <span>en marche depuis {{ div (.JSON.Float `data.result.#(metric.k=="uptime").value.1`) 86400 | printf "%.0f" }} j</span>
+                    </div>
+                    <ul class="list list-gap-10">
+                      <li>
+                        <div class="flex justify-between size-h5"><span>CPU · charge {{ .JSON.String `data.result.#(metric.k=="load1").value.1` }}</span><span class="color-highlight">{{ printf "%.0f" $$cpu }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$cpu 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$cpu }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>RAM · {{ div (.JSON.Float `data.result.#(metric.k=="ramused").value.1`) $$go | printf "%.1f" }} / {{ div (.JSON.Float `data.result.#(metric.k=="ramtotal").value.1`) $$go | printf "%.1f" }} Go · swap {{ div (.JSON.Float `data.result.#(metric.k=="swap").value.1`) 1048576 | printf "%.0f" }} Mo</span><span class="color-highlight">{{ printf "%.0f" $$ram }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$ram 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$ram }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>/ · {{ div (.JSON.Float `data.result.#(metric.k=="rootfree").value.1`) $$go | printf "%.0f" }} Go libres</span><span class="color-highlight">{{ printf "%.0f" $$root }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$root 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$root }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>Docker · {{ div (.JSON.Float `data.result.#(metric.k=="dockerfree").value.1`) $$go | printf "%.0f" }} Go libres</span><span class="color-highlight">{{ printf "%.0f" $$docker }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$docker 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$docker }}"></div></div>
+                      </li>
+                    </ul>
+                    <div class="flex justify-between size-h5 margin-top-10">
+                      <span>CPU <span class="{{ if ge $$tcpu 80.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ printf "%.0f" $$tcpu }} °C</span></span>
+                      <span>SSD <span class="{{ if ge $$tssd 55.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ printf "%.0f" $$tssd }} °C</span></span>
+                    </div>
+                    {{ end }}
+
+                # Alertes Alertmanager en cours, hors Watchdog (le témoin, toujours actif) et hors silences.
+                - type: custom-api
+                  title: Alertes
+                  title-url: http://100.124.153.20:9093
+                  cache: 1m
+                  url: http://100.124.153.20:9093/api/v2/alerts
+                  parameters:
+                    active: "true"
+                    silenced: "false"
+                    inhibited: "false"
+                    filter: alertname!="Watchdog"
+                  template: |
+                    {{ $$alertes := .JSON.Array "" }}
+                    {{ if eq (len $$alertes) 0 }}
+                    <p class="color-positive">Aucune alerte en cours</p>
+                    {{ else }}
+                    <ul class="list list-gap-10">
+                      {{ range $$alertes }}
+                      <li>
+                        <div class="color-negative size-h4">{{ .String "labels.alertname" }}</div>
+                        <div class="size-h5">{{ .String "annotations.summary" }}</div>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .String "labels.severity" }}</li>
+                          {{ if .Exists "labels.name" }}<li>{{ .String "labels.name" }}</li>{{ end }}
+                          <li>depuis <span {{ .String "startsAt" | parseTime "RFC3339" | toRelativeTime }}></span></li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
+                    {{ end }}
+
                 - type: bookmarks
                   groups:
                     - title: Liens
                       links:
                         - title: Logs (Grafana Explore, Loki)
                           url: http://100.124.153.20:3000/explore
+                        - title: Alertmanager
+                          url: http://100.124.153.20:9093
+                        - title: Règles d'alerte (Prometheus)
+                          url: http://100.124.153.20:9090/alerts
+                        - title: Backrest
+                          url: http://100.124.153.20:9898
+                        - title: healthchecks.io
+                          url: https://healthchecks.io/projects/
+                        - title: Tailscale (machines)
+                          url: https://login.tailscale.com/admin/machines
                         - title: Dépôt homelab
                           url: https://github.com/MaKSiiMe/homelab
+                        - title: CI homelab
+                          url: https://github.com/MaKSiiMe/homelab/actions
+
+            - size: full
+              widgets:
+                # Vérifié depuis un conteneur du réseau par défaut (comme Glance) le 08/12.
+                - type: split-column
+                  max-columns: 3
+                  widgets:
+                    - type: monitor
+                      title: Observabilité
+                      cache: 1m
+                      sites:
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+                          check-url: http://100.124.153.20:3000/api/health
+                          icon: si:grafana
+                        - title: Prometheus
+                          url: http://100.124.153.20:9090
+                          check-url: http://100.124.153.20:9090/-/healthy
+                          icon: si:prometheus
+                        - title: Alertmanager
+                          url: http://100.124.153.20:9093
+                          check-url: http://100.124.153.20:9093/-/healthy
+                          icon: si:prometheus
+                        - title: Uptime Kuma
+                          url: http://100.124.153.20:3001
+                          icon: si:uptimekuma
+                        - title: Dozzle
+                          url: http://100.124.153.20:8081
+                          check-url: http://100.124.153.20:8081/healthcheck
+                          icon: si:docker
+                    - type: monitor
+                      title: Outils
+                      cache: 1m
+                      sites:
                         - title: Portainer
                           url: https://100.124.153.20:9443
-                        - title: Minecraft et Trackmania
-                          url: http://100.124.153.20:3001
-                          # pas de HTTP : surveillés par Kuma, pas par le widget monitor
+                          allow-insecure: true   # certificat autosigné
+                          icon: si:portainer
+                        - title: Backrest
+                          url: http://100.124.153.20:9898
+                          icon: sh:backrest
+                        - title: changedetection.io
+                          url: http://100.124.153.20:8083
+                          icon: sh:changedetection
+                        - title: MLflow
+                          url: http://100.124.153.20:5050
+                          check-url: http://100.124.153.20:5050/health
+                          icon: si:mlflow
+                    - type: monitor
+                      title: Apps
+                      cache: 1m
+                      sites:
+                        - title: Jellyfin
+                          url: http://100.124.153.20:8096
+                          check-url: http://100.124.153.20:8096/health
+                          icon: si:jellyfin
+                        - title: VoxelPlace
+                          url: https://s56c-srv.tailedae07.ts.net
+                          icon: si:minecraft
+                        - title: Satisfactory
+                          url: https://s56c-srv.tailedae07.ts.net:8443
+                          alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                          icon: mdi:factory
+                        - title: PitWall
+                          url: http://100.124.153.20:8080
+                          icon: si:rust
+
+                # Mémoire réelle des conteneurs (cAdvisor, working set) rapportée à leur mem_limit quand il y en a un.
+                - type: custom-api
+                  title: Mémoire des conteneurs
+                  title-url: http://100.124.153.20:3000
+                  cache: 2m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: topk(10, container_memory_working_set_bytes{name!=""})
+                  subrequests:
+                    limites:
+                      url: http://100.124.153.20:9090/api/v1/query
+                      parameters:
+                        query: container_spec_memory_limit_bytes{name!=""} > 0
+                  template: |
+                    {{ $$limites := .Subrequest "limites" }}
+                    <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+                      {{ range .JSON.Array "data.result" }}
+                      {{ $$nom := .String "metric.name" }}
+                      {{ $$mo := div (.Float "value.1") 1048576 }}
+                      {{ $$lim := div ($$limites.JSON.Float (printf "data.result.#(metric.name==%q).value.1" $$nom)) 1048576 }}
+                      <li>
+                        <div class="flex justify-between size-h5">
+                          <span class="color-highlight">{{ $$nom }}</span>
+                          <span>{{ printf "%.0f" $$mo }} Mo{{ if gt $$lim 0.0 }} / {{ printf "%.0f" $$lim }} Mo{{ else }} · sans limite{{ end }}</span>
+                        </div>
+                        {{ if gt $$lim 0.0 }}
+                        {{ $$pct := mul (div $$mo $$lim) 100 }}
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$pct 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$pct }}"></div></div>
+                        {{ end }}
+                      </li>
+                      {{ end }}
+                    </ul>
+
+                # PR ouvertes : ce qui attend une fusion (API GitHub sans jeton, dépôt public).
+                - type: repository
+                  repository: MaKSiiMe/homelab
+                  cache: 30m
+                  pull-requests-limit: 5
+                  issues-limit: 3
+                  commits-limit: 3
 
         - name: Veille
           columns:
