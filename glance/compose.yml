@@ -272,6 +272,11 @@ configs:
                 - type: hacker-news
                   limit: 15
                   collapse-after: 5
+                - type: lobsters
+                  tags: [ai, ml, rust, devops]
+                  sort-by: hot
+                  limit: 15
+                  collapse-after: 5
                 - type: rss
                   title: ML
                   cache: 1h
@@ -292,15 +297,28 @@ configs:
                       title: Simon Willison
             - size: full
               widgets:
-                # Flux très volumineux (des centaines d'articles par jour) : limité.
-                - type: rss
-                  title: arXiv cs.LG
-                  cache: 1h
-                  limit: 20
-                  collapse-after: 10
-                  feeds:
-                    - url: https://rss.arxiv.org/rss/cs.LG
-                      title: arXiv
+                # Remplace arXiv cs.LG (~390 articles par jour) : sélection de la communauté Hugging Face, triée par votes.
+                - type: custom-api
+                  title: Papiers du jour (Hugging Face)
+                  title-url: https://huggingface.co/papers
+                  cache: 2h
+                  url: https://huggingface.co/api/daily_papers
+                  parameters:
+                    limit: "50"
+                  template: |
+                    <ul class="list list-gap-14 collapsible-container" data-collapse-after="8">
+                      {{ range sortByInt "paper.upvotes" "desc" (.JSON.Array "") }}
+                      <li>
+                        <a class="size-title-dynamic color-primary-if-not-visited" href="https://huggingface.co/papers/{{ .String "paper.id" }}" target="_blank" rel="noreferrer">{{ .String "title" }}</a>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .Int "paper.upvotes" }} votes</li>
+                          <li>{{ .Int "numComments" }} commentaires</li>
+                          {{ if .Exists "organization.fullname" }}<li>{{ .String "organization.fullname" }}</li>{{ end }}
+                          <li {{ .String "publishedAt" | parseTime "RFC3339" | toRelativeTime }}></li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
             - size: small
               widgets:
                 # Self-Host Weekly le vendredi + articles ; le flux gratuit ne donne que titre et accroche.
@@ -330,6 +348,14 @@ configs:
                     - dgtlmoon/changedetection.io
                     - amir20/dozzle
                     - jellyfin/jellyfin
+                - type: releases
+                  title: Outils de dev
+                  cache: 6h
+                  collapse-after: 3
+                  show-source-icon: true
+                  repositories:
+                    - anthropics/claude-code
+                    - rust-lang/rust
                 # Outils en attente dans les idées du coffre (Arize Phoenix exclu : tags des paquets clients).
                 - type: releases
                   title: Versions à surveiller
