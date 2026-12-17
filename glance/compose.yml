@@ -1,13 +1,12 @@
 name: glance
 
 # Glance : page d'accueil du serveur. http://100.124.153.20:8082, Tailscale uniquement, sans authentification.
-# - Pages : Accueil (recherche, météo, favoris), Serveur (santé de l'hôte, alertes, services, mémoire des
-#   conteneurs, PR de homelab), Projets (dépôts, CI), Veille (HN, Lobsters, blogs ML, Hugging Face, selfh.st,
-#   versions), Jeux (page de statut « jeux » de Kuma, Epic, Steam), Bittensor (collecteur sn44). Détail : README.
-# - API GitHub sans jeton : 60 requêtes/h pour tout Glance, environ 40 au pire avec les caches actuels.
+# - Pages : Serveur (santé de l'hôte, alertes, favoris, services, serveurs de jeu, mémoire des conteneurs,
+#   PR de homelab), Veille (HN, blogs ML, Hugging Face, selfh.st, versions), Bittensor (TAO, SN44). Détail : README.
+# - API GitHub sans jeton : 60 requêtes/h pour tout Glance, environ 15 au pire avec les caches actuels.
 #   Pas de r/selfhosted : Reddit répond 403 depuis le serveur (piste : app-auth, voir README).
-# - Aucun accès au socket Docker, aucun volume, aucun secret : Prometheus, Alertmanager et Kuma sont lus sur
-#   le Tailnet sans authentification.
+# - Aucun accès au socket Docker, aucun volume, aucun secret : Prometheus, Alertmanager et l'API publique de
+#   PitWall sont lus sur le Tailnet sans authentification.
 # - Config en ligne : après toute modification, incrémenter `homelab.config-rev` (Compose ne recrée pas le
 #   conteneur quand seul le contenu d'une config change). Variables des templates Go écrites `$$x` (Compose
 #   rend `$x`) ; jamais `${…}`, que Glance comme Compose interprètent.
