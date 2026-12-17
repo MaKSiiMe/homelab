@@ -553,3 +553,112 @@ configs:
                     - netalertx/NetAlertX
                     - restic/restic
                     - k3s-io/k3s
+
+        - name: Jeux
+          columns:
+            - size: small
+              widgets:
+                # Minecraft et Trackmania n'ont pas de HTTP : leur état vient des sondes Kuma, via la page de statut
+                # publique « jeux » de Kuma (à créer dans Kuma : Pages de statut > slug « jeux », y mettre les sondes).
+                - type: custom-api
+                  title: Serveurs de jeu
+                  title-url: http://100.124.153.20:3001/status/jeux
+                  cache: 2m
+                  url: http://100.124.153.20:3001/api/status-page/jeux
+                  subrequests:
+                    battements:
+                      url: http://100.124.153.20:3001/api/status-page/heartbeat/jeux
+                  template: |
+                    {{ $$hb := .Subrequest "battements" }}
+                    {{ if not (.JSON.Exists "publicGroupList") }}
+                    <p class="color-negative">Page de statut « jeux » absente de Kuma</p>
+                    {{ else }}
+                    <ul class="list list-gap-10">
+                      {{ range .JSON.Array "publicGroupList" }}
+                      {{ range .Array "monitorList" }}
+                      {{ $$id := .String "id" }}
+                      {{ $$liste := $$hb.JSON.Array (print "heartbeatList." $$id) }}
+                      <li class="flex items-center justify-between gap-10">
+                        <a class="size-h4 color-highlight text-truncate" href="http://100.124.153.20:3001/dashboard/{{ $$id }}" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                        {{ if gt (len $$liste) 0 }}
+                        {{ $$dernier := index $$liste (toInt (sub (len $$liste) 1)) }}
+                        {{ if eq ($$dernier.Int "status") 1 }}
+                        <span class="color-positive size-h5">en ligne · {{ $$dernier.Int "ping" }} ms</span>
+                        {{ else }}
+                        <span class="color-negative size-h5" title="{{ $$dernier.String "msg" }}">hors ligne</span>
+                        {{ end }}
+                        {{ else }}
+                        <span class="color-subdue size-h5">pas de données</span>
+                        {{ end }}
+                      </li>
+                      {{ end }}
+                      {{ end }}
+                    </ul>
+                    {{ end }}
+                - type: monitor
+                  title: Web
+                  cache: 1m
+                  sites:
+                    - title: Satisfactory (calculateur)
+                      url: https://s56c-srv.tailedae07.ts.net:8443
+                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                    - title: PitWall (Trackmania)
+                      url: http://100.124.153.20:8080
+                    - title: VoxelPlace
+                      url: https://s56c-srv.tailedae07.ts.net
+            - size: full
+              widgets:
+                # Modèle communautaire epic-free-widget, en français.
+                - type: custom-api
+                  title: Gratuit sur Epic
+                  title-url: https://store.epicgames.com/fr/free-games
+                  cache: 3h
+                  url: https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions
+                  parameters:
+                    locale: fr
+                    country: FR
+                    allowCountries: FR
+                  template: |
+                    {{ if ne .Response.StatusCode 200 }}
+                    <p class="color-negative">Epic ne répond pas</p>
+                    {{ else }}
+                    <div class="cards-horizontal carousel-items-container">
+                      {{ range .JSON.Array "data.Catalog.searchStore.elements" }}
+                      {{ $$offres := .Array "promotions.promotionalOffers.0.promotionalOffers" }}
+                      {{ if and (gt (len $$offres) 0) (eq (.Int "price.totalPrice.discountPrice") 0) }}
+                      {{ $$page := .String "productSlug" }}
+                      {{ if gt (len (.Array "offerMappings")) 0 }}{{ $$page = .String "offerMappings.0.pageSlug" }}{{ end }}
+                      {{ $$titre := .String "title" }}
+                      <a class="card widget-content-frame" href="https://store.epicgames.com/fr/p/{{ $$page }}" target="_blank" rel="noreferrer">
+                        {{ range .Array "keyImages" }}{{ if eq (.String "type") "OfferImageWide" }}<img class="media-server-thumbnail" src="{{ .String "url" }}" alt="{{ $$titre }}" loading="lazy" style="width: 100%; height: 130px; object-fit: cover; border-radius: var(--border-radius) var(--border-radius) 0 0;">{{ end }}{{ end }}
+                        <div class="card-content padding-inline-widget padding-block-5">
+                          <div class="size-h4 color-highlight text-truncate">{{ $$titre }}</div>
+                          <div class="size-h5">jusqu'au {{ (index $$offres 0).String "endDate" | parseTime "RFC3339" | formatTime "02/01" }}</div>
+                        </div>
+                      </a>
+                      {{ end }}
+                      {{ end }}
+                    </div>
+                    {{ end }}
+                # Modèle communautaire steam-specials, prix en euros.
+                - type: custom-api
+                  title: Promos Steam
+                  title-url: https://store.steampowered.com/specials
+                  cache: 12h
+                  url: https://store.steampowered.com/api/featuredcategories
+                  parameters:
+                    cc: fr
+                    l: french
+                  template: |
+                    <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+                      {{ range .JSON.Array "specials.items" }}
+                      {{ $$remise := .Int "discount_percent" }}
+                      <li>
+                        <a class="size-h4 color-highlight block text-truncate" href="https://store.steampowered.com/app/{{ .Int "id" }}/" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .Int "final_price" | toFloat | mul 0.01 | printf "%.2f €" }}</li>
+                          <li{{ if ge $$remise 50 }} class="color-positive"{{ end }}>-{{ $$remise }} %</li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
