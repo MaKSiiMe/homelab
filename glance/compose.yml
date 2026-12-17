@@ -358,6 +358,97 @@ configs:
                   issues-limit: 3
                   commits-limit: 3
 
+        # Dépôts publics : API GitHub sans jeton. satisfactory-calc est privé : il faudrait un jeton, donc lien seul.
+        - name: Projets
+          columns:
+            - size: full
+              widgets:
+                - type: split-column
+                  max-columns: 2
+                  widgets:
+                    - type: repository
+                      repository: MaKSiiMe/VoxelPlace
+                      cache: 30m
+                      pull-requests-limit: 5
+                      issues-limit: 5
+                      commits-limit: 3
+                    - type: repository
+                      repository: MaKSiiMe/PitWall
+                      cache: 30m
+                      pull-requests-limit: 5
+                      issues-limit: 5
+                      commits-limit: 3
+            - size: small
+              widgets:
+                # Dernières exécutions de CI (tous workflows, toutes branches) des dépôts publics.
+                - type: custom-api
+                  title: CI
+                  cache: 15m
+                  url: https://api.github.com/repos/MaKSiiMe/VoxelPlace/actions/runs
+                  parameters:
+                    per_page: "3"
+                  headers:
+                    Accept: application/vnd.github+json
+                  subrequests:
+                    pitwall:
+                      url: https://api.github.com/repos/MaKSiiMe/PitWall/actions/runs
+                      parameters:
+                        per_page: "3"
+                      headers:
+                        Accept: application/vnd.github+json
+                    homelab:
+                      url: https://api.github.com/repos/MaKSiiMe/homelab/actions/runs
+                      parameters:
+                        per_page: "3"
+                      headers:
+                        Accept: application/vnd.github+json
+                  template: |
+                    {{ define "ci" }}
+                    {{ $$nom := .JSON.String "workflow_runs.0.repository.name" }}
+                    <li>
+                      <a class="size-h4 color-highlight" href="https://github.com/MaKSiiMe/{{ $$nom }}/actions" target="_blank" rel="noreferrer">{{ $$nom }}</a>
+                      <ul class="list list-gap-4 margin-top-5">
+                        {{ range .JSON.Array "workflow_runs" }}
+                        {{ $$c := .String "conclusion" }}
+                        <li class="flex justify-between gap-10 size-h5">
+                          <a class="text-truncate" href="{{ .String "html_url" }}" target="_blank" rel="noreferrer">{{ .String "name" }} · {{ .String "head_branch" }}</a>
+                          <span class="shrink-0 {{ if eq $$c "success" }}color-positive{{ else if eq $$c "" }}color-highlight{{ else }}color-negative{{ end }}">{{ if eq $$c "" }}{{ .String "status" }}{{ else }}{{ $$c }}{{ end }} · <span {{ .String "updated_at" | parseTime "RFC3339" | toRelativeTime }}></span></span>
+                        </li>
+                        {{ end }}
+                      </ul>
+                    </li>
+                    {{ end }}
+                    <ul class="list list-gap-14">
+                      {{ template "ci" . }}
+                      {{ template "ci" (.Subrequest "pitwall") }}
+                      {{ template "ci" (.Subrequest "homelab") }}
+                    </ul>
+                - type: monitor
+                  title: En ligne
+                  cache: 1m
+                  sites:
+                    - title: VoxelPlace
+                      url: https://s56c-srv.tailedae07.ts.net
+                    - title: PitWall
+                      url: http://100.124.153.20:8080
+                    - title: satisfactory-calc
+                      url: https://s56c-srv.tailedae07.ts.net:8443
+                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                - type: bookmarks
+                  groups:
+                    - title: Dépôts
+                      links:
+                        - title: VoxelPlace
+                          url: https://github.com/MaKSiiMe/VoxelPlace
+                        - title: PitWall
+                          url: https://github.com/MaKSiiMe/PitWall
+                        - title: satisfactory-calc (privé)
+                          url: https://github.com/MaKSiiMe/satisfactory-calc
+                        - title: homelab
+                          url: https://github.com/MaKSiiMe/homelab
+                        - title: Paquets ghcr
+                          url: https://github.com/MaKSiiMe?tab=packages
+
         - name: Veille
           columns:
             - size: full
