@@ -1,14 +1,16 @@
 name: glance
 
 # Glance : page d'accueil du serveur. http://100.124.153.20:8082, Tailscale uniquement, sans authentification.
-# - Page « Serveur » : liens et état des services (requêtes HTTP vers 100.124.153.20, comme un visiteur).
-# - Page « Veille » : Hacker News, blogs ML, arXiv cs.LG, selfh.st et versions des outils (widget releases,
-#   API GitHub sans jeton : 60 requêtes/h, cache de 6 h). Pas de r/selfhosted : Reddit répond 403 depuis le
-#   serveur (piste : app-auth avec une application Reddit, voir README).
-# - Aucun accès au socket Docker, aucun volume, aucun secret.
+# - Pages : Accueil (recherche, météo, favoris), Serveur (santé de l'hôte, alertes, services, mémoire des
+#   conteneurs, PR de homelab), Projets (dépôts, CI), Veille (HN, Lobsters, blogs ML, Hugging Face, selfh.st,
+#   versions), Jeux (page de statut « jeux » de Kuma, Epic, Steam), Bittensor (collecteur sn44). Détail : README.
+# - API GitHub sans jeton : 60 requêtes/h pour tout Glance, environ 40 au pire avec les caches actuels.
+#   Pas de r/selfhosted : Reddit répond 403 depuis le serveur (piste : app-auth, voir README).
+# - Aucun accès au socket Docker, aucun volume, aucun secret : Prometheus, Alertmanager et Kuma sont lus sur
+#   le Tailnet sans authentification.
 # - Config en ligne : après toute modification, incrémenter `homelab.config-rev` (Compose ne recrée pas le
-#   conteneur quand seul le contenu d'une config change). Pas de `$` dans la config : Glance comme Compose
-#   interprètent `${…}`.
+#   conteneur quand seul le contenu d'une config change). Variables des templates Go écrites `$$x` (Compose
+#   rend `$x`) ; jamais `${…}`, que Glance comme Compose interprètent.
 # - Pas de `read_only` : Compose refuse de copier une config `content` dans un service en lecture seule.
 
 services:
@@ -17,7 +19,7 @@ services:
     container_name: glance
     restart: unless-stopped
     labels:
-      homelab.config-rev: "3"
+      homelab.config-rev: "4"
     configs:
       - source: glance_config
         target: /app/config/glance.yml
@@ -41,76 +43,424 @@ configs:
         port: 8080
 
       pages:
-        - name: Serveur
+        # Première page = page d'accueil du navigateur.
+        - name: Accueil
+          head-widgets:
+            - type: search
+              search-engine: duckduckgo
+              autofocus: true
+              new-tab: true
+              placeholder: Rechercher (!gh, !yt, !hf, !crates, !pypi, !mdn, !wiki)
+              bangs:
+                - title: GitHub
+                  shortcut: "!gh"
+                  url: https://github.com/search?q={QUERY}&type=repositories
+                - title: YouTube
+                  shortcut: "!yt"
+                  url: https://www.youtube.com/results?search_query={QUERY}
+                - title: Hugging Face
+                  shortcut: "!hf"
+                  url: https://huggingface.co/search/full-text?q={QUERY}
+                - title: crates.io
+                  shortcut: "!crates"
+                  url: https://crates.io/search?q={QUERY}
+                - title: PyPI
+                  shortcut: "!pypi"
+                  url: https://pypi.org/search/?q={QUERY}
+                - title: MDN
+                  shortcut: "!mdn"
+                  url: https://developer.mozilla.org/fr/search?q={QUERY}
+                - title: Wikipédia
+                  shortcut: "!wiki"
+                  url: https://fr.wikipedia.org/w/index.php?search={QUERY}
           columns:
-            - size: full
-              widgets:
-                # Vérifié depuis un conteneur du réseau par défaut (comme Glance) le 08/12.
-                - type: monitor
-                  title: Services
-                  cache: 1m
-                  sites:
-                    - title: Grafana
-                      url: http://100.124.153.20:3000
-                      check-url: http://100.124.153.20:3000/api/health
-                      icon: si:grafana
-                    - title: Uptime Kuma
-                      url: http://100.124.153.20:3001
-                      icon: si:uptimekuma
-                    - title: Prometheus
-                      url: http://100.124.153.20:9090
-                      check-url: http://100.124.153.20:9090/-/healthy
-                      icon: si:prometheus
-                    - title: Alertmanager
-                      url: http://100.124.153.20:9093
-                      check-url: http://100.124.153.20:9093/-/healthy
-                      icon: si:prometheus
-                    - title: Dozzle
-                      url: http://100.124.153.20:8081
-                      check-url: http://100.124.153.20:8081/healthcheck
-                      icon: si:docker
-                    - title: Portainer
-                      url: https://100.124.153.20:9443
-                      allow-insecure: true   # certificat autosigné
-                      icon: si:portainer
-                    - title: MLflow
-                      url: http://100.124.153.20:5050
-                      check-url: http://100.124.153.20:5050/health
-                      icon: si:mlflow
-                    - title: PitWall
-                      url: http://100.124.153.20:8080
-                    - title: changedetection.io
-                      url: http://100.124.153.20:8083
-                    - title: Jellyfin
-                      url: http://100.124.153.20:8096
-                      check-url: http://100.124.153.20:8096/health
-                      icon: si:jellyfin
-                    - title: VoxelPlace
-                      url: https://s56c-srv.tailedae07.ts.net
-                    - title: Satisfactory
-                      url: https://s56c-srv.tailedae07.ts.net:8443
-                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
             - size: small
               widgets:
+                - type: clock
+                  hour-format: 24h
+                  timezones:
+                    - timezone: Europe/Paris
+                      label: Paris
+                - type: weather
+                  location: Bordeaux, France
+                  units: metric
+                  hour-format: 24h
+                - type: calendar
+                  first-day-of-week: monday
+            - size: full
+              widgets:
+                - type: bookmarks
+                  groups:
+                    - title: Serveur
+                      links:
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+                          icon: si:grafana
+                        - title: Uptime Kuma
+                          url: http://100.124.153.20:3001
+                          icon: si:uptimekuma
+                        - title: Portainer
+                          url: https://100.124.153.20:9443
+                          icon: si:portainer
+                        - title: Dozzle
+                          url: http://100.124.153.20:8081
+                          icon: si:docker
+                        - title: Jellyfin
+                          url: http://100.124.153.20:8096
+                          icon: si:jellyfin
+                        - title: MLflow
+                          url: http://100.124.153.20:5050
+                          icon: si:mlflow
+                    - title: Dev
+                      links:
+                        - title: GitHub
+                          url: https://github.com/MaKSiiMe
+                          icon: si:github
+                        - title: Pull requests
+                          url: https://github.com/pulls
+                          icon: si:github
+                        - title: Claude
+                          url: https://claude.ai
+                          icon: si:claude
+                        - title: Hugging Face
+                          url: https://huggingface.co
+                          icon: si:huggingface
+                    - title: Projets
+                      links:
+                        - title: VoxelPlace
+                          url: https://s56c-srv.tailedae07.ts.net
+                        - title: satisfactory-calc
+                          url: https://s56c-srv.tailedae07.ts.net:8443
+                        - title: PitWall
+                          url: http://100.124.153.20:8080
+                        - title: Taostats SN44
+                          url: https://taostats.io/subnets/44
+
+        - name: Serveur
+          columns:
+            - size: small
+              widgets:
+                # État de l'hôte lu dans Prometheus (node_exporter, smartctl) : une seule requête dont chaque série
+                # porte une étiquette `k`, lue ensuite par chemin gjson. Sans secret : Prometheus est ouvert sur le Tailnet.
+                - type: custom-api
+                  title: Santé
+                  title-url: http://100.124.153.20:3000
+                  cache: 1m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: >-
+                      label_replace(100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))), "k", "cpu", "", "")
+                      or label_replace(node_load1, "k", "load1", "", "")
+                      or label_replace(100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes), "k", "ram", "", "")
+                      or label_replace(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes, "k", "ramused", "", "")
+                      or label_replace(node_memory_MemTotal_bytes, "k", "ramtotal", "", "")
+                      or label_replace(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes, "k", "swap", "", "")
+                      or label_replace(100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}), "k", "root", "", "")
+                      or label_replace(node_filesystem_avail_bytes{mountpoint="/"}, "k", "rootfree", "", "")
+                      or label_replace(100 * (1 - node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"}), "k", "docker", "", "")
+                      or label_replace(node_filesystem_avail_bytes{mountpoint="/var/lib/docker"}, "k", "dockerfree", "", "")
+                      or label_replace(max(node_hwmon_temp_celsius{chip="platform_coretemp_0"}), "k", "tcpu", "", "")
+                      or label_replace(max(smartctl_device_temperature), "k", "tssd", "", "")
+                      or label_replace(time() - node_boot_time_seconds, "k", "uptime", "", "")
+                  template: |
+                    {{ if ne (.JSON.String "status") "success" }}
+                    <p class="color-negative">Prometheus ne répond pas</p>
+                    {{ else }}
+                    {{ $$cpu := .JSON.Float `data.result.#(metric.k=="cpu").value.1` }}
+                    {{ $$ram := .JSON.Float `data.result.#(metric.k=="ram").value.1` }}
+                    {{ $$root := .JSON.Float `data.result.#(metric.k=="root").value.1` }}
+                    {{ $$docker := .JSON.Float `data.result.#(metric.k=="docker").value.1` }}
+                    {{ $$tcpu := .JSON.Float `data.result.#(metric.k=="tcpu").value.1` }}
+                    {{ $$tssd := .JSON.Float `data.result.#(metric.k=="tssd").value.1` }}
+                    {{ $$go := 1073741824.0 }}
+                    <div class="flex justify-between size-h5 margin-bottom-10">
+                      <span>s56c-srv</span>
+                      <span>en marche depuis {{ div (.JSON.Float `data.result.#(metric.k=="uptime").value.1`) 86400 | printf "%.0f" }} j</span>
+                    </div>
+                    <ul class="list list-gap-10">
+                      <li>
+                        <div class="flex justify-between size-h5"><span>CPU · charge {{ .JSON.String `data.result.#(metric.k=="load1").value.1` }}</span><span class="color-highlight">{{ printf "%.0f" $$cpu }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$cpu 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$cpu }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>RAM · {{ div (.JSON.Float `data.result.#(metric.k=="ramused").value.1`) $$go | printf "%.1f" }} / {{ div (.JSON.Float `data.result.#(metric.k=="ramtotal").value.1`) $$go | printf "%.1f" }} Go · swap {{ div (.JSON.Float `data.result.#(metric.k=="swap").value.1`) 1048576 | printf "%.0f" }} Mo</span><span class="color-highlight">{{ printf "%.0f" $$ram }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$ram 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$ram }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>/ · {{ div (.JSON.Float `data.result.#(metric.k=="rootfree").value.1`) $$go | printf "%.0f" }} Go libres</span><span class="color-highlight">{{ printf "%.0f" $$root }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$root 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$root }}"></div></div>
+                      </li>
+                      <li>
+                        <div class="flex justify-between size-h5"><span>Docker · {{ div (.JSON.Float `data.result.#(metric.k=="dockerfree").value.1`) $$go | printf "%.0f" }} Go libres</span><span class="color-highlight">{{ printf "%.0f" $$docker }} %</span></div>
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$docker 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$docker }}"></div></div>
+                      </li>
+                    </ul>
+                    <div class="flex justify-between size-h5 margin-top-10">
+                      <span>CPU <span class="{{ if ge $$tcpu 80.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ printf "%.0f" $$tcpu }} °C</span></span>
+                      <span>SSD <span class="{{ if ge $$tssd 55.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ printf "%.0f" $$tssd }} °C</span></span>
+                    </div>
+                    {{ end }}
+
+                # Alertes Alertmanager en cours, hors Watchdog (le témoin, toujours actif) et hors silences.
+                - type: custom-api
+                  title: Alertes
+                  title-url: http://100.124.153.20:9093
+                  cache: 1m
+                  url: http://100.124.153.20:9093/api/v2/alerts
+                  parameters:
+                    active: "true"
+                    silenced: "false"
+                    inhibited: "false"
+                    filter: alertname!="Watchdog"
+                  template: |
+                    {{ $$alertes := .JSON.Array "" }}
+                    {{ if eq (len $$alertes) 0 }}
+                    <p class="color-positive">Aucune alerte en cours</p>
+                    {{ else }}
+                    <ul class="list list-gap-10">
+                      {{ range $$alertes }}
+                      <li>
+                        <div class="color-negative size-h4">{{ .String "labels.alertname" }}</div>
+                        <div class="size-h5">{{ .String "annotations.summary" }}</div>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .String "labels.severity" }}</li>
+                          {{ if .Exists "labels.name" }}<li>{{ .String "labels.name" }}</li>{{ end }}
+                          <li>depuis <span {{ .String "startsAt" | parseTime "RFC3339" | toRelativeTime }}></span></li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
+                    {{ end }}
+
                 - type: bookmarks
                   groups:
                     - title: Liens
                       links:
                         - title: Logs (Grafana Explore, Loki)
                           url: http://100.124.153.20:3000/explore
+                        - title: Alertmanager
+                          url: http://100.124.153.20:9093
+                        - title: Règles d'alerte (Prometheus)
+                          url: http://100.124.153.20:9090/alerts
+                        - title: Backrest
+                          url: http://100.124.153.20:9898
+                        - title: healthchecks.io
+                          url: https://healthchecks.io/projects/
+                        - title: Tailscale (machines)
+                          url: https://login.tailscale.com/admin/machines
                         - title: Dépôt homelab
                           url: https://github.com/MaKSiiMe/homelab
+                        - title: CI homelab
+                          url: https://github.com/MaKSiiMe/homelab/actions
+
+            - size: full
+              widgets:
+                # Vérifié depuis un conteneur du réseau par défaut (comme Glance) le 08/12.
+                - type: split-column
+                  max-columns: 3
+                  widgets:
+                    - type: monitor
+                      title: Observabilité
+                      cache: 1m
+                      sites:
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+                          check-url: http://100.124.153.20:3000/api/health
+                          icon: si:grafana
+                        - title: Prometheus
+                          url: http://100.124.153.20:9090
+                          check-url: http://100.124.153.20:9090/-/healthy
+                          icon: si:prometheus
+                        - title: Alertmanager
+                          url: http://100.124.153.20:9093
+                          check-url: http://100.124.153.20:9093/-/healthy
+                          icon: si:prometheus
+                        - title: Uptime Kuma
+                          url: http://100.124.153.20:3001
+                          icon: si:uptimekuma
+                        - title: Dozzle
+                          url: http://100.124.153.20:8081
+                          check-url: http://100.124.153.20:8081/healthcheck
+                          icon: si:docker
+                    - type: monitor
+                      title: Outils
+                      cache: 1m
+                      sites:
                         - title: Portainer
                           url: https://100.124.153.20:9443
-                        - title: Minecraft et Trackmania
-                          url: http://100.124.153.20:3001
-                          # pas de HTTP : surveillés par Kuma, pas par le widget monitor
+                          allow-insecure: true   # certificat autosigné
+                          icon: si:portainer
+                        - title: Backrest
+                          url: http://100.124.153.20:9898
+                          icon: sh:backrest
+                        - title: changedetection.io
+                          url: http://100.124.153.20:8083
+                          icon: sh:changedetection
+                        - title: MLflow
+                          url: http://100.124.153.20:5050
+                          check-url: http://100.124.153.20:5050/health
+                          icon: si:mlflow
+                    - type: monitor
+                      title: Apps
+                      cache: 1m
+                      sites:
+                        - title: Jellyfin
+                          url: http://100.124.153.20:8096
+                          check-url: http://100.124.153.20:8096/health
+                          icon: si:jellyfin
+                        - title: VoxelPlace
+                          url: https://s56c-srv.tailedae07.ts.net
+                          icon: si:minecraft
+                        - title: Satisfactory
+                          url: https://s56c-srv.tailedae07.ts.net:8443
+                          alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                          icon: mdi:factory
+                        - title: PitWall
+                          url: http://100.124.153.20:8080
+                          icon: si:rust
+
+                # Mémoire réelle des conteneurs (cAdvisor, working set) rapportée à leur mem_limit quand il y en a un.
+                - type: custom-api
+                  title: Mémoire des conteneurs
+                  title-url: http://100.124.153.20:3000
+                  cache: 2m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: topk(10, container_memory_working_set_bytes{name!=""})
+                  subrequests:
+                    limites:
+                      url: http://100.124.153.20:9090/api/v1/query
+                      parameters:
+                        query: container_spec_memory_limit_bytes{name!=""} > 0
+                  template: |
+                    {{ $$limites := .Subrequest "limites" }}
+                    <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+                      {{ range .JSON.Array "data.result" }}
+                      {{ $$nom := .String "metric.name" }}
+                      {{ $$mo := div (.Float "value.1") 1048576 }}
+                      {{ $$lim := div ($$limites.JSON.Float (printf "data.result.#(metric.name==%q).value.1" $$nom)) 1048576 }}
+                      <li>
+                        <div class="flex justify-between size-h5">
+                          <span class="color-highlight">{{ $$nom }}</span>
+                          <span>{{ printf "%.0f" $$mo }} Mo{{ if gt $$lim 0.0 }} / {{ printf "%.0f" $$lim }} Mo{{ else }} · sans limite{{ end }}</span>
+                        </div>
+                        {{ if gt $$lim 0.0 }}
+                        {{ $$pct := mul (div $$mo $$lim) 100 }}
+                        <div class="progress-bar"><div class="progress-value{{ if ge $$pct 85.0 }} progress-value-notice{{ end }}" style="--percent: {{ printf "%.0f" $$pct }}"></div></div>
+                        {{ end }}
+                      </li>
+                      {{ end }}
+                    </ul>
+
+                # PR ouvertes : ce qui attend une fusion (API GitHub sans jeton, dépôt public).
+                - type: repository
+                  repository: MaKSiiMe/homelab
+                  cache: 30m
+                  pull-requests-limit: 5
+                  issues-limit: 3
+                  commits-limit: 3
+
+        # Dépôts publics : API GitHub sans jeton. satisfactory-calc est privé : il faudrait un jeton, donc lien seul.
+        - name: Projets
+          columns:
+            - size: full
+              widgets:
+                - type: split-column
+                  max-columns: 2
+                  widgets:
+                    - type: repository
+                      repository: MaKSiiMe/VoxelPlace
+                      cache: 30m
+                      pull-requests-limit: 5
+                      issues-limit: 5
+                      commits-limit: 3
+                    - type: repository
+                      repository: MaKSiiMe/PitWall
+                      cache: 30m
+                      pull-requests-limit: 5
+                      issues-limit: 5
+                      commits-limit: 3
+            - size: small
+              widgets:
+                # Dernières exécutions de CI (tous workflows, toutes branches) des dépôts publics.
+                - type: custom-api
+                  title: CI
+                  cache: 15m
+                  url: https://api.github.com/repos/MaKSiiMe/VoxelPlace/actions/runs
+                  parameters:
+                    per_page: "3"
+                  headers:
+                    Accept: application/vnd.github+json
+                  subrequests:
+                    pitwall:
+                      url: https://api.github.com/repos/MaKSiiMe/PitWall/actions/runs
+                      parameters:
+                        per_page: "3"
+                      headers:
+                        Accept: application/vnd.github+json
+                    homelab:
+                      url: https://api.github.com/repos/MaKSiiMe/homelab/actions/runs
+                      parameters:
+                        per_page: "3"
+                      headers:
+                        Accept: application/vnd.github+json
+                  template: |
+                    {{ define "ci" }}
+                    {{ $$nom := .JSON.String "workflow_runs.0.repository.name" }}
+                    <li>
+                      <a class="size-h4 color-highlight" href="https://github.com/MaKSiiMe/{{ $$nom }}/actions" target="_blank" rel="noreferrer">{{ $$nom }}</a>
+                      <ul class="list list-gap-4 margin-top-5">
+                        {{ range .JSON.Array "workflow_runs" }}
+                        {{ $$c := .String "conclusion" }}
+                        <li class="flex justify-between gap-10 size-h5">
+                          <a class="text-truncate" href="{{ .String "html_url" }}" target="_blank" rel="noreferrer">{{ .String "name" }} · {{ .String "head_branch" }}</a>
+                          <span class="shrink-0 {{ if eq $$c "success" }}color-positive{{ else if eq $$c "" }}color-highlight{{ else }}color-negative{{ end }}">{{ if eq $$c "" }}{{ .String "status" }}{{ else }}{{ $$c }}{{ end }} · <span {{ .String "updated_at" | parseTime "RFC3339" | toRelativeTime }}></span></span>
+                        </li>
+                        {{ end }}
+                      </ul>
+                    </li>
+                    {{ end }}
+                    <ul class="list list-gap-14">
+                      {{ template "ci" . }}
+                      {{ template "ci" (.Subrequest "pitwall") }}
+                      {{ template "ci" (.Subrequest "homelab") }}
+                    </ul>
+                - type: monitor
+                  title: En ligne
+                  cache: 1m
+                  sites:
+                    - title: VoxelPlace
+                      url: https://s56c-srv.tailedae07.ts.net
+                    - title: PitWall
+                      url: http://100.124.153.20:8080
+                    - title: satisfactory-calc
+                      url: https://s56c-srv.tailedae07.ts.net:8443
+                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                - type: bookmarks
+                  groups:
+                    - title: Dépôts
+                      links:
+                        - title: VoxelPlace
+                          url: https://github.com/MaKSiiMe/VoxelPlace
+                        - title: PitWall
+                          url: https://github.com/MaKSiiMe/PitWall
+                        - title: satisfactory-calc (privé)
+                          url: https://github.com/MaKSiiMe/satisfactory-calc
+                        - title: homelab
+                          url: https://github.com/MaKSiiMe/homelab
+                        - title: Paquets ghcr
+                          url: https://github.com/MaKSiiMe?tab=packages
 
         - name: Veille
           columns:
             - size: full
               widgets:
                 - type: hacker-news
+                  limit: 15
+                  collapse-after: 5
+                - type: lobsters
+                  tags: [ai, ml, rust, devops]
+                  sort-by: hot
                   limit: 15
                   collapse-after: 5
                 - type: rss
@@ -133,15 +483,28 @@ configs:
                       title: Simon Willison
             - size: full
               widgets:
-                # Flux très volumineux (des centaines d'articles par jour) : limité.
-                - type: rss
-                  title: arXiv cs.LG
-                  cache: 1h
-                  limit: 20
-                  collapse-after: 10
-                  feeds:
-                    - url: https://rss.arxiv.org/rss/cs.LG
-                      title: arXiv
+                # Remplace arXiv cs.LG (~390 articles par jour) : sélection de la communauté Hugging Face, triée par votes.
+                - type: custom-api
+                  title: Papiers du jour (Hugging Face)
+                  title-url: https://huggingface.co/papers
+                  cache: 2h
+                  url: https://huggingface.co/api/daily_papers
+                  parameters:
+                    limit: "50"
+                  template: |
+                    <ul class="list list-gap-14 collapsible-container" data-collapse-after="8">
+                      {{ range sortByInt "paper.upvotes" "desc" (.JSON.Array "") }}
+                      <li>
+                        <a class="size-title-dynamic color-primary-if-not-visited" href="https://huggingface.co/papers/{{ .String "paper.id" }}" target="_blank" rel="noreferrer">{{ .String "title" }}</a>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .Int "paper.upvotes" }} votes</li>
+                          <li>{{ .Int "numComments" }} commentaires</li>
+                          {{ if .Exists "organization.fullname" }}<li>{{ .String "organization.fullname" }}</li>{{ end }}
+                          <li {{ .String "publishedAt" | parseTime "RFC3339" | toRelativeTime }}></li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
             - size: small
               widgets:
                 # Self-Host Weekly le vendredi + articles ; le flux gratuit ne donne que titre et accroche.
@@ -171,6 +534,14 @@ configs:
                     - dgtlmoon/changedetection.io
                     - amir20/dozzle
                     - jellyfin/jellyfin
+                - type: releases
+                  title: Outils de dev
+                  cache: 6h
+                  collapse-after: 3
+                  show-source-icon: true
+                  repositories:
+                    - anthropics/claude-code
+                    - rust-lang/rust
                 # Outils en attente dans les idées du coffre (Arize Phoenix exclu : tags des paquets clients).
                 - type: releases
                   title: Versions à surveiller
@@ -184,3 +555,197 @@ configs:
                     - netalertx/NetAlertX
                     - restic/restic
                     - k3s-io/k3s
+
+        - name: Jeux
+          columns:
+            - size: small
+              widgets:
+                # Minecraft et Trackmania n'ont pas de HTTP : leur état vient des sondes Kuma, via la page de statut
+                # publique « jeux » de Kuma (à créer dans Kuma : Pages de statut > slug « jeux », y mettre les sondes).
+                - type: custom-api
+                  title: Serveurs de jeu
+                  title-url: http://100.124.153.20:3001/status/jeux
+                  cache: 2m
+                  url: http://100.124.153.20:3001/api/status-page/jeux
+                  subrequests:
+                    battements:
+                      url: http://100.124.153.20:3001/api/status-page/heartbeat/jeux
+                  template: |
+                    {{ $$hb := .Subrequest "battements" }}
+                    {{ if not (.JSON.Exists "publicGroupList") }}
+                    <p class="color-negative">Page de statut « jeux » absente de Kuma</p>
+                    {{ else }}
+                    <ul class="list list-gap-10">
+                      {{ range .JSON.Array "publicGroupList" }}
+                      {{ range .Array "monitorList" }}
+                      {{ $$id := .String "id" }}
+                      {{ $$liste := $$hb.JSON.Array (print "heartbeatList." $$id) }}
+                      <li class="flex items-center justify-between gap-10">
+                        <a class="size-h4 color-highlight text-truncate" href="http://100.124.153.20:3001/dashboard/{{ $$id }}" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                        {{ if gt (len $$liste) 0 }}
+                        {{ $$dernier := index $$liste (toInt (sub (len $$liste) 1)) }}
+                        {{ if eq ($$dernier.Int "status") 1 }}
+                        <span class="color-positive size-h5">en ligne · {{ $$dernier.Int "ping" }} ms</span>
+                        {{ else }}
+                        <span class="color-negative size-h5" title="{{ $$dernier.String "msg" }}">hors ligne</span>
+                        {{ end }}
+                        {{ else }}
+                        <span class="color-subdue size-h5">pas de données</span>
+                        {{ end }}
+                      </li>
+                      {{ end }}
+                      {{ end }}
+                    </ul>
+                    {{ end }}
+                - type: monitor
+                  title: Web
+                  cache: 1m
+                  sites:
+                    - title: Satisfactory (calculateur)
+                      url: https://s56c-srv.tailedae07.ts.net:8443
+                      alt-status-codes: [401]   # protégé par clé : 401 = en ligne
+                    - title: PitWall (Trackmania)
+                      url: http://100.124.153.20:8080
+                    - title: VoxelPlace
+                      url: https://s56c-srv.tailedae07.ts.net
+            - size: full
+              widgets:
+                # Modèle communautaire epic-free-widget, en français.
+                - type: custom-api
+                  title: Gratuit sur Epic
+                  title-url: https://store.epicgames.com/fr/free-games
+                  cache: 3h
+                  url: https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions
+                  parameters:
+                    locale: fr
+                    country: FR
+                    allowCountries: FR
+                  template: |
+                    {{ if ne .Response.StatusCode 200 }}
+                    <p class="color-negative">Epic ne répond pas</p>
+                    {{ else }}
+                    <div class="cards-horizontal carousel-items-container">
+                      {{ range .JSON.Array "data.Catalog.searchStore.elements" }}
+                      {{ $$offres := .Array "promotions.promotionalOffers.0.promotionalOffers" }}
+                      {{ if and (gt (len $$offres) 0) (eq (.Int "price.totalPrice.discountPrice") 0) }}
+                      {{ $$page := .String "productSlug" }}
+                      {{ if gt (len (.Array "offerMappings")) 0 }}{{ $$page = .String "offerMappings.0.pageSlug" }}{{ end }}
+                      {{ $$titre := .String "title" }}
+                      <a class="card widget-content-frame" href="https://store.epicgames.com/fr/p/{{ $$page }}" target="_blank" rel="noreferrer">
+                        {{ range .Array "keyImages" }}{{ if eq (.String "type") "OfferImageWide" }}<img class="media-server-thumbnail" src="{{ .String "url" }}" alt="{{ $$titre }}" loading="lazy" style="width: 100%; height: 130px; object-fit: cover; border-radius: var(--border-radius) var(--border-radius) 0 0;">{{ end }}{{ end }}
+                        <div class="card-content padding-inline-widget padding-block-5">
+                          <div class="size-h4 color-highlight text-truncate">{{ $$titre }}</div>
+                          <div class="size-h5">jusqu'au {{ (index $$offres 0).String "endDate" | parseTime "RFC3339" | formatTime "02/01" }}</div>
+                        </div>
+                      </a>
+                      {{ end }}
+                      {{ end }}
+                    </div>
+                    {{ end }}
+                # Modèle communautaire steam-specials, prix en euros.
+                - type: custom-api
+                  title: Promos Steam
+                  title-url: https://store.steampowered.com/specials
+                  cache: 12h
+                  url: https://store.steampowered.com/api/featuredcategories
+                  parameters:
+                    cc: fr
+                    l: french
+                  template: |
+                    <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+                      {{ range .JSON.Array "specials.items" }}
+                      {{ $$remise := .Int "discount_percent" }}
+                      <li>
+                        <a class="size-h4 color-highlight block text-truncate" href="https://store.steampowered.com/app/{{ .Int "id" }}/" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                        <ul class="list-horizontal-text">
+                          <li>{{ .Int "final_price" | toFloat | mul 0.01 | printf "%.2f €" }}</li>
+                          <li{{ if ge $$remise 50 }} class="color-positive"{{ end }}>-{{ $$remise }} %</li>
+                        </ul>
+                      </li>
+                      {{ end }}
+                    </ul>
+
+        # Métriques du collecteur sn44 (stack sn44) lues dans Prometheus ; SN44 en veille, collecteur actif.
+        - name: Bittensor
+          columns:
+            - size: small
+              widgets:
+                - type: custom-api
+                  title: SN44
+                  title-url: https://taostats.io/subnets/44
+                  cache: 5m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: >-
+                      label_replace(sn44_alpha_price_tao, "k", "prix", "", "")
+                      or label_replace(sn44_registration_cost_tao, "k", "inscription", "", "")
+                      or label_replace(sn44_miners_paid, "k", "payes", "", "")
+                      or label_replace(sn44_inactive_miners, "k", "inactifs", "", "")
+                      or label_replace(sn44_metagraph_block, "k", "bloc", "", "")
+                      or label_replace(time() - min(sn44_collector_last_success_timestamp_seconds), "k", "fraicheur", "", "")
+                      or label_replace(sum(increase(sn44_collector_errors_total[1h])), "k", "erreurs", "", "")
+                  template: |
+                    {{ $$fraicheur := .JSON.Float `data.result.#(metric.k=="fraicheur").value.1` }}
+                    <ul class="list list-gap-8">
+                      <li class="flex justify-between"><span>Prix alpha</span><span class="color-highlight">{{ .JSON.Float `data.result.#(metric.k=="prix").value.1` | printf "%.5f" }} τ</span></li>
+                      <li class="flex justify-between"><span>Inscription</span><span class="color-highlight">{{ .JSON.Float `data.result.#(metric.k=="inscription").value.1` | printf "%.3f" }} τ</span></li>
+                      <li class="flex justify-between"><span>Mineurs payés</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="payes").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Mineurs inactifs</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="inactifs").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Bloc du métagraphe</span><span class="color-highlight">{{ .JSON.String `data.result.#(metric.k=="bloc").value.1` }}</span></li>
+                      <li class="flex justify-between"><span>Collecteur</span><span class="{{ if gt $$fraicheur 3600.0 }}color-negative{{ else }}color-positive{{ end }}">il y a {{ div $$fraicheur 60 | printf "%.0f" }} min</span></li>
+                      <li class="flex justify-between"><span>Erreurs (1 h)</span><span class="{{ if gt (.JSON.Float `data.result.#(metric.k=="erreurs").value.1`) 0.0 }}color-negative{{ else }}color-highlight{{ end }}">{{ .JSON.Float `data.result.#(metric.k=="erreurs").value.1` | printf "%.0f" }}</span></li>
+                    </ul>
+                - type: releases
+                  title: Versions
+                  cache: 6h
+                  show-source-icon: true
+                  repositories:
+                    - opentensor/bittensor
+                    - opentensor/subtensor
+                - type: bookmarks
+                  groups:
+                    - title: Liens
+                      links:
+                        - title: Taostats SN44
+                          url: https://taostats.io/subnets/44
+                        - title: Grafana
+                          url: http://100.124.153.20:3000
+            - size: full
+              widgets:
+                - type: custom-api
+                  title: Mineurs récompensés (alpha par jour)
+                  cache: 10m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: sort_desc(sn44_miner_daily_rewards_alpha)
+                  subrequests:
+                    incitation:
+                      url: http://100.124.153.20:9090/api/v1/query
+                      parameters:
+                        query: sn44_miner_incentive
+                  template: |
+                    {{ $$inc := .Subrequest "incitation" }}
+                    <ul class="list list-gap-8 collapsible-container" data-collapse-after="8">
+                      {{ range .JSON.Array "data.result" }}
+                      {{ $$uid := .String "metric.uid" }}
+                      <li class="flex justify-between gap-10">
+                        <a class="color-highlight" href="https://taostats.io/hotkey/{{ .String "metric.hotkey" }}" target="_blank" rel="noreferrer">UID {{ $$uid }}</a>
+                        <span>{{ .Float "value.1" | printf "%.1f" }} α · incitation {{ $$inc.JSON.Float (printf "data.result.#(metric.uid==%q).value.1" $$uid) | mul 100 | printf "%.1f" }} %</span>
+                      </li>
+                      {{ end }}
+                    </ul>
+                - type: custom-api
+                  title: Gagnants par élément
+                  cache: 10m
+                  url: http://100.124.153.20:9090/api/v1/query
+                  parameters:
+                    query: sn44_winner == 1
+                  template: |
+                    <ul class="list list-gap-8">
+                      {{ range sortByString "metric.element" "asc" (.JSON.Array "data.result") }}
+                      <li class="flex justify-between gap-10">
+                        <span class="text-truncate">{{ .String "metric.element" }}</span>
+                        <a class="shrink-0 color-subdue" href="https://taostats.io/hotkey/{{ .String "metric.hotkey" }}" target="_blank" rel="noreferrer">{{ slice (.String "metric.hotkey") 0 8 }}…</a>
+                      </li>
+                      {{ end }}
+                    </ul>
