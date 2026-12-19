@@ -2,7 +2,9 @@ name: glance
 
 # Glance : page d'accueil du serveur. http://100.124.153.20:8082, Tailscale uniquement, sans authentification.
 # - Pages : Serveur (santé de l'hôte, alertes, favoris, services, serveurs de jeu, mémoire des conteneurs,
-#   PR de homelab), Veille (HN, blogs ML, Hugging Face, selfh.st, versions), Bittensor (TAO, SN44). Détail : README.
+#   PR de homelab), Veille (HN, blogs ML, Hugging Face, GitHub Trending, selfh.st, versions), Bittensor (TAO,
+#   SN44). Détail : README.
+# - Service `trending` : GitHub Trending en JSON (étoiles gagnées), joint par Glance sur le réseau de la stack.
 # - API GitHub sans jeton : 60 requêtes/h pour tout Glance, environ 15 au pire avec les caches actuels.
 #   Pas de r/selfhosted : Reddit répond 403 depuis le serveur (piste : app-auth, voir README).
 # - Aucun accès au socket Docker, aucun volume, aucun secret : Prometheus, Alertmanager et l'API publique de
@@ -18,7 +20,7 @@ services:
     container_name: glance
     restart: unless-stopped
     labels:
-      homelab.config-rev: "5"
+      homelab.config-rev: "6"
     configs:
       - source: glance_config
         target: /app/config/glance.yml
@@ -34,6 +36,34 @@ services:
     # Valeur de départ, à ajuster après mesure.
     mem_limit: 128m
     memswap_limit: 128m
+
+  # GitHub Trending en JSON pour les widgets « GitHub » de la page Veille : l'API GitHub ne donne pas
+  # les étoiles gagnées sur une période (et OSS Insight a fermé son API le 04/12/2026). Lit la page
+  # github.com/trending (pas l'API : ne compte pas dans les 60 requêtes/h), cache 1 h. Aucun port
+  # publié : seul Glance le joint, par le réseau de la stack.
+  trending:
+    image: python:3.13.18-alpine3.25
+    container_name: glance-trending
+    restart: unless-stopped
+    user: "65534:65534"
+    command: ["python", "-u", "/trending.py"]
+    labels:
+      homelab.config-rev: "1"
+    configs:
+      - source: trending_script
+        target: /trending.py
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # /healthz ne sollicite pas GitHub.
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Mesuré en local : 23 Mio de RSS après les premières lectures.
+    mem_limit: 64m
+    memswap_limit: 64m
 
 configs:
   glance_config:
@@ -395,6 +425,113 @@ configs:
                       </li>
                       {{ end }}
                     </ul>
+                # Top 10 par étoiles gagnées, d'après GitHub Trending (service `trending`). « Mois » = 30 derniers
+                # jours glissants, comme sur GitHub ; les onglets de langage portent sur la semaine.
+                - type: group
+                  widgets:
+                    - type: custom-api
+                      title: GitHub · semaine
+                      title-url: https://github.com/trending?since=weekly
+                      cache: 1h
+                      url: http://trending:8080/trending
+                      parameters:
+                        since: weekly
+                      template: &github-trending |
+                        {{ if .JSON.Bool "stale" }}<p class="size-h6 color-negative margin-bottom-10">GitHub injoignable : liste du {{ .JSON.String "fetched_at" }}</p>{{ end }}
+                        <ul class="list list-gap-14 collapsible-container" data-collapse-after="5">
+                          {{ range .JSON.Array "repos" }}
+                          <li>
+                            <a class="size-title-dynamic color-primary-if-not-visited" href="{{ .String "url" }}" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                            {{ if .String "description" }}<p class="size-h6 text-truncate-2-lines">{{ .String "description" }}</p>{{ end }}
+                            <ul class="list-horizontal-text">
+                              <li class="color-positive">+{{ .String "gained_fr" }} ★</li>
+                              <li>{{ .String "stars_fr" }} au total</li>
+                              {{ if .String "language" }}<li>{{ .String "language" }}</li>{{ end }}
+                            </ul>
+                          </li>
+                          {{ end }}
+                        </ul>
+                    - type: custom-api
+                      title: GitHub · mois
+                      title-url: https://github.com/trending?since=monthly
+                      cache: 1h
+                      url: http://trending:8080/trending
+                      parameters:
+                        since: monthly
+                      template: *github-trending
+                    - type: custom-api
+                      title: Python
+                      title-url: https://github.com/trending/python?since=weekly
+                      cache: 1h
+                      url: http://trending:8080/trending
+                      parameters:
+                        since: weekly
+                        language: python
+                      template: *github-trending
+                    - type: custom-api
+                      title: Rust
+                      title-url: https://github.com/trending/rust?since=weekly
+                      cache: 1h
+                      url: http://trending:8080/trending
+                      parameters:
+                        since: weekly
+                        language: rust
+                      template: *github-trending
+                    - type: custom-api
+                      title: TypeScript
+                      title-url: https://github.com/trending/typescript?since=weekly
+                      cache: 1h
+                      url: http://trending:8080/trending
+                      parameters:
+                        since: weekly
+                        language: typescript
+                      template: *github-trending
+                # Tendances Hugging Face (API publique, sans jeton), même score que la page « Trending ».
+                - type: group
+                  widgets:
+                    - type: custom-api
+                      title: HF · modèles
+                      title-url: https://huggingface.co/models?sort=trending
+                      cache: 2h
+                      url: https://huggingface.co/api/models
+                      parameters:
+                        sort: trendingScore
+                        direction: "-1"
+                        limit: "10"
+                      template: |
+                        <ul class="list list-gap-14 collapsible-container" data-collapse-after="5">
+                          {{ range .JSON.Array "" }}
+                          <li>
+                            <a class="size-title-dynamic color-primary-if-not-visited" href="https://huggingface.co/{{ .String "id" }}" target="_blank" rel="noreferrer">{{ .String "id" }}</a>
+                            <ul class="list-horizontal-text">
+                              {{ if .Exists "pipeline_tag" }}<li>{{ .String "pipeline_tag" }}</li>{{ end }}
+                              <li>{{ .Int "likes" | formatApproxNumber }} likes</li>
+                              <li>{{ .Int "downloads" | formatApproxNumber }} téléch.</li>
+                            </ul>
+                          </li>
+                          {{ end }}
+                        </ul>
+                    - type: custom-api
+                      title: HF · spaces
+                      title-url: https://huggingface.co/spaces?sort=trending
+                      cache: 2h
+                      url: https://huggingface.co/api/spaces
+                      parameters:
+                        sort: trendingScore
+                        direction: "-1"
+                        limit: "10"
+                      template: |
+                        <ul class="list list-gap-14 collapsible-container" data-collapse-after="5">
+                          {{ range .JSON.Array "" }}
+                          <li>
+                            <a class="size-title-dynamic color-primary-if-not-visited" href="https://huggingface.co/spaces/{{ .String "id" }}" target="_blank" rel="noreferrer">{{ .String "id" }}</a>
+                            <ul class="list-horizontal-text">
+                              {{ if .Exists "sdk" }}<li>{{ .String "sdk" }}</li>{{ end }}
+                              <li>{{ .Int "likes" | formatApproxNumber }} likes</li>
+                            </ul>
+                          </li>
+                          {{ end }}
+                        </ul>
             - size: small
               widgets:
                 # Self-Host Weekly le vendredi + articles ; le flux gratuit ne donne que titre et accroche.
@@ -497,3 +634,173 @@ configs:
                           url: https://taostats.io
                         - title: Grafana
                           url: http://100.124.153.20:3000
+
+  trending_script:
+    content: |
+        """GitHub Trending en JSON pour Glance : top des dépôts par étoiles gagnées sur la période.
+
+        GET /trending?since=weekly|monthly|daily&language=<slug>&limit=10
+        GET /healthz (sans appel à GitHub)
+
+        GitHub n'a pas d'API pour les étoiles gagnées : on lit la page github.com/trending, qui affiche
+        « N stars this week/month ». Cache d'une heure par (période, langage). Si GitHub change sa page et
+        que rien n'est lu, réponse 502 (Glance affiche une erreur) plutôt qu'une liste vide ; si une lecture
+        échoue alors qu'un résultat existe déjà, l'ancien résultat est servi avec "stale": true.
+        """
+        import html
+        import json
+        import re
+        import threading
+        import time
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        PORT = 8080
+        CACHE_TTL = 3600
+        PERIODS = {"daily", "weekly", "monthly"}
+        SLUG = re.compile(r"[a-z0-9+#.-]{0,40}")
+        USER_AGENT = "Mozilla/5.0 (compatible; homelab-trending/1.0)"
+
+        ARTICLE = re.compile(r'<article class="Box-row".*?</article>', re.S)
+        NAME = re.compile(r'<h2 class="h3 lh-condensed">.*?href="/([^"/]+/[^"/]+)"', re.S)
+        DESC = re.compile(r'<p class="col-9[^"]*">(.*?)</p>', re.S)
+        LANG = re.compile(r'itemprop="programmingLanguage">([^<]+)<')
+        STARS = re.compile(r'href="/[^"]+/stargazers"[^>]*>.*?</svg>\s*([\d,]+)', re.S)
+        FORKS = re.compile(r'href="/[^"]+/forks"[^>]*>.*?</svg>\s*([\d,]+)', re.S)
+        GAINED = re.compile(r'([\d,]+) stars? (?:today|this week|this month)')
+        TAGS = re.compile(r"<[^>]+>")
+
+        _cache = {}   # (période, langage) -> {"at": lecture réussie, "checked": dernier essai, "repos", "error"}
+        _locks = {}
+        _locks_guard = threading.Lock()
+
+
+        def num(s):
+            return int(s.replace(",", ""))
+
+
+        def fr(n):
+            """12345 -> « 12 345 » (espace fine insécable)."""
+            return f"{n:,}".replace(",", "\u202f")
+
+
+        def parse(page):
+            repos = []
+            for art in ARTICLE.findall(page):
+                name, gained = NAME.search(art), GAINED.search(art)
+                if not name or not gained:
+                    continue
+                desc, lang = DESC.search(art), LANG.search(art)
+                stars, forks = STARS.search(art), FORKS.search(art)
+                r = {
+                    "name": name.group(1),
+                    "url": "https://github.com/" + name.group(1),
+                    "description": html.unescape(TAGS.sub("", desc.group(1))).strip() if desc else "",
+                    "language": lang.group(1).strip() if lang else "",
+                    "stars": num(stars.group(1)) if stars else 0,
+                    "forks": num(forks.group(1)) if forks else 0,
+                    "gained": num(gained.group(1)),
+                }
+                r["stars_fr"], r["gained_fr"] = fr(r["stars"]), fr(r["gained"])
+                repos.append(r)
+            repos.sort(key=lambda r: r["gained"], reverse=True)
+            return repos
+
+
+        def fetch(since, language):
+            url = "https://github.com/trending" + (f"/{urllib.parse.quote(language)}" if language else "")
+            req = urllib.request.Request(f"{url}?since={since}", headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                repos = parse(resp.read().decode("utf-8", "replace"))
+            if not repos:
+                raise ValueError("aucun dépôt lu : la page GitHub Trending a peut-être changé")
+            return repos
+
+
+        def lock_for(key):
+            with _locks_guard:
+                return _locks.setdefault(key, threading.Lock())
+
+
+        def refresh(key):
+            """Relit GitHub pour une clé ; si la lecture échoue, garde l'ancienne liste et note l'erreur."""
+            with lock_for(key):
+                hit = _cache.get(key)
+                if hit and time.time() - hit["checked"] < CACHE_TTL:
+                    return   # un autre fil vient de le faire
+                now = time.time()
+                try:
+                    _cache[key] = {"at": now, "checked": now, "repos": fetch(*key), "error": None}
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    if not hit:
+                        raise RuntimeError(str(e)) from e
+                    hit["checked"], hit["error"] = now, str(e)
+
+
+        def refresh_quietly(key):
+            try:
+                refresh(key)
+            except RuntimeError as e:
+                print(f"trending : {key} : {e}", flush=True)
+
+
+        def get(key):
+            """Liste en cache tout de suite (rafraîchie en arrière-plan si elle a plus d'une heure) ; au tout
+            premier appel d'une clé, on attend GitHub. Un verrou par clé : les onglets se lisent en parallèle."""
+            hit = _cache.get(key)
+            if hit is None:
+                refresh(key)
+                return _cache[key]
+            if time.time() - hit["checked"] >= CACHE_TTL:
+                threading.Thread(target=refresh_quietly, args=(key,), daemon=True).start()
+            return hit
+
+
+        class Handler(BaseHTTPRequestHandler):
+            def send(self, code, body):
+                data = json.dumps(body, ensure_ascii=False).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                u = urllib.parse.urlsplit(self.path)
+                if u.path == "/healthz":
+                    return self.send(200, {"ok": True})
+                if u.path != "/trending":
+                    return self.send(404, {"error": "inconnu"})
+                q = urllib.parse.parse_qs(u.query)
+                since = q.get("since", ["weekly"])[0]
+                language = q.get("language", [""])[0].lower()
+                try:
+                    limit = max(1, min(25, int(q.get("limit", ["10"])[0])))
+                except ValueError:
+                    limit = 10
+                if since not in PERIODS or not SLUG.fullmatch(language):
+                    return self.send(400, {"error": "since ou language invalide"})
+                try:
+                    hit = get((since, language))
+                except RuntimeError as e:
+                    return self.send(502, {"error": str(e)})
+                stale = hit["error"] is not None
+                self.send(200, {
+                    "since": since,
+                    "language": language,
+                    "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(hit["at"])),
+                    "stale": stale,
+                    "repos": hit["repos"][:limit],
+                })
+
+            def log_message(self, fmt, *args):
+                pass   # pas de ligne par requête : Glance interroge toutes les heures
+
+
+        if __name__ == "__main__":
+            print(f"trending : écoute sur :{PORT}", flush=True)
+            for key in [("weekly", ""), ("monthly", "")]:   # premier affichage de Glance sans attente
+                threading.Thread(target=refresh_quietly, args=(key,), daemon=True).start()
+            ThreadingHTTPServer(("", PORT), Handler).serve_forever()
