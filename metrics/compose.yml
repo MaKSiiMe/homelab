@@ -18,7 +18,7 @@ name: metrics
 #     dans Portainer, incrémenter aussi `homelab.config-rev`.
 
 x-config-rev: &config-rev
-  homelab.config-rev: "8"
+  homelab.config-rev: "9"
 
 services:
   prometheus:
@@ -171,6 +171,22 @@ services:
     mem_limit: 64m
     memswap_limit: 64m
 
+  # Transforme une réponse JSON en métriques. Sert à voir les nouveaux dépôts
+  # GitHub de Score (job github-score), sans jeton : API publique.
+  json-exporter:
+    image: prometheuscommunity/json-exporter:v0.8.0
+    container_name: json-exporter
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/json-exporter/config.yml
+    labels: *config-rev
+    configs:
+      - source: json_exporter_config
+        target: /etc/json-exporter/config.yml
+    networks: [metrics]
+    mem_limit: 64m
+    memswap_limit: 64m
+
 configs:
   prometheus_config:
     content: |
@@ -238,6 +254,38 @@ configs:
                 instance: s56c-srv
                 projet: sn44
 
+        # Dépôts publics de l'organisation GitHub de Score (score-technologies),
+        # désignée par son identifiant : il survit à un renommage. Toutes les 4 min
+        # = 15 requêtes/h (limite de GitHub sans jeton : 60/h par IP, partagée avec
+        # Glance) ; au-delà de 5 min, Prometheus oublierait les séries entre deux.
+        - job_name: github-score
+          scrape_interval: 4m
+          scrape_timeout: 20s
+          metrics_path: /probe
+          params:
+            module: [depots_github]
+            target: ["https://api.github.com/organizations/171988970/repos?per_page=100"]
+          static_configs:
+            - targets: ["json-exporter:7979"]
+              labels:
+                instance: api.github.com
+                projet: sn44
+
+  json_exporter_config:
+    content: |
+      modules:
+        depots_github:
+          metrics:
+            - name: sn44_github_depot
+              help: Dépôts publics de l'organisation GitHub de Score (valeur = identifiant)
+              type: object
+              path: '{ [*] }'
+              labels:
+                depot: '{ .name }'
+                url: '{ .html_url }'
+              values:
+                id: '{ .id }'
+
   prometheus_rules:
     content: |
       groups:
@@ -254,8 +302,10 @@ configs:
               annotations:
                 summary: Pipeline Prometheus → Alertmanager vivant
 
+            # github-score a sa propre règle (SN44DepotsInjoignables) : un seul
+            # échec de l'API GitHub y dure déjà 4 min.
             - alert: CibleInjoignable
-              expr: up == 0
+              expr: up{job!="github-score"} == 0
               for: 3m
               labels:
                 severity: warning
@@ -443,11 +493,13 @@ configs:
             # L'index reçoit un challenge par Element toutes les ~60 min. Figé 3 h :
             # le validateur s'est arrêté ou a changé d'URL (commitment on-chain,
             # mettre à jour SN44_VALIDATOR_BASE_URL). Pas d'alerte dans les 4 h
-            # qui suivent un démarrage du collecteur (historique trop court).
+            # qui suivent un démarrage du collecteur (historique trop court), ni quand
+            # le manifest n'a plus d'Element public : l'index est alors figé pour de bon.
             - alert: SN44IndexFige
               expr: |
                 max(changes(sn44_validator_index_last_block[3h])) == 0
                 and on() (time() - max(process_start_time_seconds{job="sn44"})) > 4 * 3600
+                and on() count(sn44_element_weight{track="public"}) > 0
               for: 10m
               labels:
                 severity: warning
@@ -496,6 +548,28 @@ configs:
                 projet: sn44
               annotations:
                 summary: "Poids de l'Element SN44 {{ $$labels.element }} passé à {{ $$value }}"
+
+            # BotBench peut sortir dans un nouveau dépôt, sans passer par le manifest.
+            # Même principe que SN44NouvelElement : comparaison à 6 h plus tôt, muette
+            # au démarrage. Voit aussi un ancien dépôt privé rendu public.
+            - alert: SN44NouveauDepot
+              expr: |
+                (sn44_github_depot_id unless on(depot) sn44_github_depot_id offset 6h)
+                and on() (count(sn44_github_depot_id offset 6h) > 0)
+              labels:
+                severity: warning
+                projet: sn44
+              annotations:
+                summary: "Nouveau dépôt GitHub de Score : {{ $$labels.url }}"
+
+            - alert: SN44DepotsInjoignables
+              expr: up{job="github-score"} == 0
+              for: 1h
+              labels:
+                severity: warning
+                projet: sn44
+              annotations:
+                summary: "Dépôts GitHub de Score illisibles depuis 1 h (API, quota ou json-exporter) : un nouveau dépôt passerait inaperçu"
 
             - alert: SN44ErreursCollecte
               expr: sum by (source) (increase(sn44_collector_errors_total[1h])) > 50

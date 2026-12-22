@@ -135,6 +135,8 @@ tests:
         values: "0x400"
       - series: sn44_validator_index_last_block{element="manako_Detect-room-dirtiness-detection"}
         values: "100+300x120 36100x280"
+      - series: sn44_element_weight{element="manako/Detect-room-dirtiness-detection", track="public"}
+        values: "0.05x400"
     alert_rule_test:
       - eval_time: 300m
         alertname: SN44IndexFige
@@ -145,6 +147,22 @@ tests:
           - exp_labels: {severity: warning, projet: sn44}
             exp_annotations: {summary: "Aucun nouveau challenge dans l'index public du validateur SN44 depuis 3 h"}
 
+  # Manifest du 23/12/2026 : plus aucun Element public. L'index public se fige,
+  # c'est normal : pas d'alerte.
+  - name: sn44-index-fige-sans-element-public
+    interval: 1m
+    input_series:
+      - series: process_start_time_seconds{job="sn44"}
+        values: "0x400"
+      - series: sn44_validator_index_last_block{element="manako_Detect-room-dirtiness-detection"}
+        values: "100+300x120 36100x280"
+      - series: sn44_element_weight{element="manako/DetectFootballEvent", track="private"}
+        values: "1x400"
+    alert_rule_test:
+      - eval_time: 315m
+        alertname: SN44IndexFige
+        exp_alerts: []
+
   # Pas d'alerte juste après un démarrage, même si l'historique est plat.
   - name: sn44-index-fige-demarrage
     interval: 1m
@@ -153,6 +171,8 @@ tests:
         values: "0x400"
       - series: sn44_validator_index_last_block{element="x"}
         values: "500x400"
+      - series: sn44_element_weight{element="x", track="public"}
+        values: "0.05x400"
     alert_rule_test:
       - eval_time: 230m
         alertname: SN44IndexFige
@@ -231,3 +251,54 @@ tests:
       - eval_time: 780m
         alertname: SN44PoidsElementModifie
         exp_alerts: []
+
+  # SN44NouveauDepot : un dépôt apparaît à t = 400 min à côté d'un ancien.
+  - name: sn44-nouveau-depot
+    interval: 1m
+    input_series:
+      - series: sn44_github_depot_id{depot="turbovision", url="https://github.com/score-technologies/turbovision"}
+        values: "1x900"
+      - series: sn44_github_depot_id{depot="botbench", url="https://github.com/score-technologies/botbench"}
+        values: "_x399 2x500"
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: SN44NouveauDepot
+        exp_alerts: []
+      - eval_time: 401m
+        alertname: SN44NouveauDepot
+        exp_alerts:
+          - exp_labels: {severity: warning, projet: sn44, depot: botbench, url: "https://github.com/score-technologies/botbench"}
+            exp_annotations: {summary: "Nouveau dépôt GitHub de Score : https://github.com/score-technologies/botbench"}
+      - eval_time: 770m
+        alertname: SN44NouveauDepot
+        exp_alerts: []
+
+  # Premier déploiement : tous les dépôts apparaissent ensemble, pas d'alerte.
+  - name: sn44-nouveau-depot-demarrage
+    interval: 1m
+    input_series:
+      - series: sn44_github_depot_id{depot="turbovision", url="u"}
+        values: "_x99 1x300"
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: SN44NouveauDepot
+        exp_alerts: []
+
+  # API GitHub en panne : rien pendant 1 h, et CibleInjoignable reste muette.
+  - name: sn44-depots-injoignables
+    interval: 1m
+    input_series:
+      - series: up{job="github-score", instance="api.github.com", projet="sn44"}
+        values: "1x10 0x120"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SN44DepotsInjoignables
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: CibleInjoignable
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: SN44DepotsInjoignables
+        exp_alerts:
+          - exp_labels: {severity: warning, projet: sn44, job: github-score, instance: api.github.com}
+            exp_annotations: {summary: "Dépôts GitHub de Score illisibles depuis 1 h (API, quota ou json-exporter) : un nouveau dépôt passerait inaperçu"}
