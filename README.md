@@ -5,7 +5,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | Dossier | Stack | Contenu |
 |---|---|---|
 | `monitoring/` | `monitoring` | Uptime Kuma, Dozzle, socket-proxy Docker en lecture seule |
-| `metrics/` | `metrics` | Prometheus, Alertmanager, Grafana, node_exporter, cAdvisor, smartctl_exporter |
+| `metrics/` | `metrics` | Prometheus, Alertmanager, Grafana, node_exporter, cAdvisor, smartctl_exporter, json_exporter |
 | `satisfactory/` | `satisfactory` | Calculateur d'usines Satisfactory (image ghcr, code dans `MaKSiiMe/satisfactory-calc`), accès par clé via Tailscale Funnel :8443 |
 | `sn44/` | `sn44` | Collecteur de données du minage Bittensor SN44 (image `ghcr.io/maksiime/sn44-collector`, code dans `MaKSiiMe/sn44-miner`) |
 | `minecraft/` | `minecraft` | Serveur Paper de VoxelPlace mis en veille par mc-router (arrêt après 10 min sans joueur, démarrage à la connexion), socket-proxy dédié |
@@ -75,6 +75,8 @@ Portainer CE ne monte pas les fichiers du dépôt (chemins relatifs réservés �
 Collecteur 24/7 des données publiques de Score pour le minage du subnet 44 : il n'a ni clé ni secret, ne publie aucun port, et rejoint le réseau `metrics` pour être scrapé (job `sn44`). Ses données (shards, réponses, images, ~80 Mo/jour, ~7 Go de rattrapage initial) sont dans le volume `sn44_data`.
 
 Déployer une nouvelle version du collecteur : changer le tag `sha-…` de l'image dans `sn44/compose.yml` par PR. Les alertes portant `projet="sn44"` partent sur le webhook `SN44_DISCORD_WEBHOOK_URL` (route dédiée dans Alertmanager).
+
+**Nouveaux dépôts de Score** : `json-exporter` (stack `metrics`) lit toutes les 4 min la liste des dépôts publics de `score-technologies` ; `SN44NouveauDepot` prévient sur `#sn44` quand un dépôt apparaît (BotBench peut sortir sans passer par le manifest). Ne voit ni un nouveau dossier dans un dépôt existant, ni une autre organisation.
 
 **MLflow** : voir la stack `mlflow`, à la même adresse (`http://100.124.153.20:5050`).
 
