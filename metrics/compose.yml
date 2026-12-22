@@ -18,7 +18,7 @@ name: metrics
 #     dans Portainer, incrémenter aussi `homelab.config-rev`.
 
 x-config-rev: &config-rev
-  homelab.config-rev: "8"
+  homelab.config-rev: "9"
 
 services:
   prometheus:
@@ -443,11 +443,13 @@ configs:
             # L'index reçoit un challenge par Element toutes les ~60 min. Figé 3 h :
             # le validateur s'est arrêté ou a changé d'URL (commitment on-chain,
             # mettre à jour SN44_VALIDATOR_BASE_URL). Pas d'alerte dans les 4 h
-            # qui suivent un démarrage du collecteur (historique trop court).
+            # qui suivent un démarrage du collecteur (historique trop court), ni quand
+            # le manifest n'a plus d'Element public : l'index est alors figé pour de bon.
             - alert: SN44IndexFige
               expr: |
                 max(changes(sn44_validator_index_last_block[3h])) == 0
                 and on() (time() - max(process_start_time_seconds{job="sn44"})) > 4 * 3600
+                and on() count(sn44_element_weight{track="public"}) > 0
               for: 10m
               labels:
                 severity: warning

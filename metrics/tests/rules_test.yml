@@ -135,6 +135,8 @@ tests:
         values: "0x400"
       - series: sn44_validator_index_last_block{element="manako_Detect-room-dirtiness-detection"}
         values: "100+300x120 36100x280"
+      - series: sn44_element_weight{element="manako/Detect-room-dirtiness-detection", track="public"}
+        values: "0.05x400"
     alert_rule_test:
       - eval_time: 300m
         alertname: SN44IndexFige
@@ -145,6 +147,22 @@ tests:
           - exp_labels: {severity: warning, projet: sn44}
             exp_annotations: {summary: "Aucun nouveau challenge dans l'index public du validateur SN44 depuis 3 h"}
 
+  # Manifest du 23/12/2026 : plus aucun Element public. L'index public se fige,
+  # c'est normal : pas d'alerte.
+  - name: sn44-index-fige-sans-element-public
+    interval: 1m
+    input_series:
+      - series: process_start_time_seconds{job="sn44"}
+        values: "0x400"
+      - series: sn44_validator_index_last_block{element="manako_Detect-room-dirtiness-detection"}
+        values: "100+300x120 36100x280"
+      - series: sn44_element_weight{element="manako/DetectFootballEvent", track="private"}
+        values: "1x400"
+    alert_rule_test:
+      - eval_time: 315m
+        alertname: SN44IndexFige
+        exp_alerts: []
+
   # Pas d'alerte juste après un démarrage, même si l'historique est plat.
   - name: sn44-index-fige-demarrage
     interval: 1m
@@ -153,6 +171,8 @@ tests:
         values: "0x400"
       - series: sn44_validator_index_last_block{element="x"}
         values: "500x400"
+      - series: sn44_element_weight{element="x", track="public"}
+        values: "0.05x400"
     alert_rule_test:
       - eval_time: 230m
         alertname: SN44IndexFige
