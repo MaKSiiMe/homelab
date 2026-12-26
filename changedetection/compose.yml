@@ -9,7 +9,7 @@ name: changedetection
 
 services:
   changedetection:
-    image: dgtlmoon/changedetection.io:0.71.1
+    image: dgtlmoon/changedetection.io:0.71.5
     container_name: changedetection
     restart: unless-stopped
     environment:

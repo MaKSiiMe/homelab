@@ -262,7 +262,7 @@ Page d'accueil `http://100.124.153.20:8082`, par Tailscale, sans authentificatio
 
 ## Stack `changedetection`
 
-changedetection.io `0.71.1` sur `http://100.124.153.20:8083`, par Tailscale. **Au premier accès, définir un mot de passe** (Settings → Général).
+changedetection.io `0.71.5` sur `http://100.124.153.20:8083`, par Tailscale. **Au premier accès, définir un mot de passe** (Settings → Général).
 
 - **Sans navigateur** : ni `PLAYWRIGHT_DRIVER_URL`, ni `WEBDRIVER_URL`. Le fetcher HTTP simple suffit pour des API JSON. Une page rendue en JavaScript demanderait un conteneur navigateur en plus.
 - **Notifications Discord** : le webhook est un secret. **Il se saisit dans l'interface** (Settings → Notifications, URL Apprise `https://discord.com/api/webhooks/<id>/<jeton>`) et reste dans le volume `changedetection_data`, jamais dans ce dépôt.
