@@ -73,7 +73,7 @@ services:
     memswap_limit: 64m
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.4
     container_name: grafana
     restart: unless-stopped
     environment:
