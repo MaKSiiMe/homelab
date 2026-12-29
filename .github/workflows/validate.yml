@@ -134,6 +134,32 @@ jobs:
           echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node "$RUNNER_TEMP/serveur.mjs" \
             | jq -e '[.result.tools[].name] == ["alertes", "prometheus", "loki"]'
 
+  # Démarrage réel : configs copiées, droits du volume, installation, extension Discord, premier écran.
+  agent-demarrage:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_DISCORD_BOT_TOKEN: x
+      AGENT_DISCORD_USER_ID: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: L'agent démarre jusqu'à l'écran de connexion
+        working-directory: agent
+        run: |
+          docker network create metrics
+          docker compose up -d
+          for i in $(seq 1 40); do
+            if docker logs agent 2>&1 | grep -aq 'Choose'; then ok=1; break; fi
+            sleep 3
+          done
+          docker logs agent 2>&1 | tail -c 3000
+          [ -n "$ok" ] || { echo "::error::premier écran absent"; exit 1; }
+          [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' agent)" = "true 0" ]
+          docker exec agent sh -c 'test -r /run/secrets/discord_bot_token && test -s ~/.claude/channels/discord/access.json'
+          docker exec agent sh -c '~/outils/node_modules/.bin/bun --version && ~/outils/node_modules/.bin/claude plugin list' | grep -A3 discord@
+          if docker exec agent sh -c "$(docker inspect -f '{{index .Config.Healthcheck.Test 1}}' agent)"; then
+            echo "::error::la sonde est verte alors que le bot n'est pas lancé"; exit 1
+          fi
+
   # Configs en ligne de la stack logs, vérifiées par les binaires des images épinglées.
   logs-configs:
     runs-on: ubuntu-latest
