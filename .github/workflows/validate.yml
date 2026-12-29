@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs, glance, changedetection, backrest, jellyfin]
+        stack: [monitoring, metrics, sn44, satisfactory, minecraft, mlflow, logs, glance, changedetection, backrest, jellyfin, agent]
     steps:
       - uses: actions/checkout@v5
       - name: docker compose config
@@ -27,6 +27,8 @@ jobs:
           SN44_DISCORD_WEBHOOK_URL: https://discord.invalid/x
           SATISFACTORY_CLE: x
           MC_RCON_PASSWORD: x
+          AGENT_DISCORD_BOT_TOKEN: x
+          AGENT_DISCORD_USER_ID: "1"
         run: docker compose config --quiet
 
   # mem_limit sans memswap_limit égal = autant de swap (sur le SSD) que de RAM.
@@ -39,6 +41,8 @@ jobs:
       SN44_DISCORD_WEBHOOK_URL: https://discord.invalid/x
       SATISFACTORY_CLE: x
       MC_RCON_PASSWORD: x
+      AGENT_DISCORD_BOT_TOKEN: x
+      AGENT_DISCORD_USER_ID: "1"
     steps:
       - uses: actions/checkout@v5
       - name: mem_limit ⇒ memswap_limit égal
@@ -111,6 +115,24 @@ jobs:
           docker run --rm --entrypoint amtool \
             -v "$RUNNER_TEMP/cfg/alertmanager_config.yml:/etc/alertmanager/alertmanager.yml:ro" \
             "$ALERTMANAGER_IMAGE" check-config /etc/alertmanager/alertmanager.yml
+
+  # Scripts en ligne de la stack agent : syntaxe, et réponse du serveur MCP.
+  agent-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Scripts de l'agent
+        working-directory: agent
+        run: |
+          docker compose config --no-interpolate --format json > "$RUNNER_TEMP/agent.json"
+          lire() { jq -r ".configs.$1.content" "$RUNNER_TEMP/agent.json" | sed 's/\$\$/$/g'; }
+          lire demarrer > "$RUNNER_TEMP/demarrer.sh"
+          lire serveur_mcp > "$RUNNER_TEMP/serveur.mjs"
+          lire discord_acces | jq -e '.dmPolicy == "allowlist" and (.allowFrom | length) == 1'
+          if grep -F '$$' "$RUNNER_TEMP/demarrer.sh"; then echo "::error::échappement inattendu"; exit 1; fi
+          sh -n "$RUNNER_TEMP/demarrer.sh"
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node "$RUNNER_TEMP/serveur.mjs" \
+            | jq -e '[.result.tools[].name] == ["alertes", "prometheus", "loki"]'
 
   # Configs en ligne de la stack logs, vérifiées par les binaires des images épinglées.
   logs-configs:

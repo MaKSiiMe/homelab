@@ -8,6 +8,14 @@
   "labels": ["renovate"],
   "automerge": false,
   "dependencyDashboard": {"enabled": true},
+  "customManagers": [
+    {
+      "description": "Versions npm déclarées en variables dans un compose, sous un commentaire « # renovate: »",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)compose\\.yml$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\S+_VERSION: \"(?<currentValue>[^\"]+)\""]
+    }
+  ],
   "packageRules": [
     {
       "description": "Nos propres images (sha-…) : la PR de tag vient de la CI de chaque app, pas de Renovate",
