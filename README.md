@@ -53,7 +53,7 @@ Tout service avec un `mem_limit` doit avoir un `memswap_limit` **égal** (la CI 
 L'agent n'a ni terminal, ni fichiers, ni web, ni socket Docker, ni jeton GitHub : seulement trois lectures (`alertes`, `prometheus`, `loki`) et le bot Discord. Il répond à la demande ; les alertes restent celles d'Alertmanager et de Kuma. Son usage compte dans les limites de l'abonnement Claude.
 
 1. **Bot** : [Discord Developer Portal](https://discord.com/developers/applications) > *New Application* > *Bot*. Couper *Public Bot*, activer *Message Content Intent*, copier le jeton. Dans *OAuth2 > URL Generator*, cocher `bot` et l'inviter sur un serveur privé.
-2. **Identifiant** : Discord, *Paramètres > Avancés > Mode développeur*, puis clic droit sur son compte > *Copier l'identifiant*.
+2. **Identifiant** : Discord, *Paramètres > Avancés > Mode développeur*, puis clic droit sur **son propre compte** (pas sur le bot) > *Copier l'identifiant de l'utilisateur*.
 3. **Portainer** : *Add stack > Repository*, `agent/compose.yml`, variables `AGENT_DISCORD_BOT_TOKEN` et `AGENT_DISCORD_USER_ID`.
 4. **Connexion**, une fois : `ssh -t s56c docker attach agent`. Choisir le thème, se connecter au compte Claude avec le lien affiché, accepter le dossier. Quitter avec **Ctrl+P puis Ctrl+Q** (Ctrl+C arrêterait l'agent).
 5. **Essai** : écrire au bot en message privé « combien de RAM libre ? ».
@@ -61,6 +61,7 @@ L'agent n'a ni terminal, ni fichiers, ni web, ni socket Docker, ni jeton GitHub 
 - La connexion Claude est dans le volume `agent_home` : ne pas le sauvegarder ailleurs. Pour la couper : supprimer la stack et le volume, puis déconnecter la session dans les réglages du compte Claude.
 - Le conteneur a accès à Internet et, comme tout conteneur, aux ports ouverts de l'hôte. C'est l'absence d'outils qui le limite, pas le réseau.
 - L'extension Discord est en préversion et n'est pas figée sur une version.
+- Le bot ne répond pas : vérifier que *Message Content Intent* est enregistré, que le bot est sur un serveur commun, et que l'identifiant est celui d'un compte humain. Sans l'intent, l'extension Discord s'arrête aussitôt et la sonde passe à `unhealthy`.
 - Après un changement de jeton ou de consignes, incrémenter `homelab.config-rev`.
 
 ## Stack `metrics` : règles d'édition

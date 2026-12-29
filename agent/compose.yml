@@ -61,6 +61,7 @@ services:
     cpus: 1.5
     labels:
       homelab.config-rev: "1"
+      homelab.discord-user: "${AGENT_DISCORD_USER_ID}"   # changer l'identifiant recrée le conteneur
 
 configs:
   demarrer:
