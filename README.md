@@ -15,7 +15,7 @@ Infrastructure du serveur `s56c-srv` (Debian 13, Docker + Portainer CE), gérée
 | `mlflow/` | `mlflow` | Serveur MLflow (suivi des expériences ML, artefacts servis par HTTP), `http://100.124.153.20:5050` par Tailscale, et sa sauvegarde quotidienne `mlflow-backup` |
 | `backrest/` | `backrest` | Backrest (interface de restic) : sauvegarde quotidienne des volumes sans copie ailleurs vers `~/backups/restic`, `http://100.124.153.20:9898` par Tailscale |
 | `jellyfin/` | `jellyfin` | Jellyfin : films et séries, `http://100.124.153.20:8096` par Tailscale |
-| `agent/` | `agent` | Agent Claude Code en message privé sur Discord : lit Prometheus et Loki, diagnostique, ne modifie rien |
+| `agent/` | `agent` | Agent Claude Code sur Discord (salon dédié) : lit Prometheus et Loki, diagnostique, ne modifie rien |
 
 Les secrets ne sont jamais dans ce dépôt : ce sont des variables de la stack dans Portainer.
 
@@ -54,9 +54,9 @@ L'agent n'a ni terminal, ni fichiers, ni web, ni socket Docker, ni jeton GitHub 
 
 1. **Bot** : [Discord Developer Portal](https://discord.com/developers/applications) > *New Application* > *Bot*. Couper *Public Bot*, activer *Message Content Intent*, copier le jeton. Dans *OAuth2 > URL Generator*, cocher `bot` et l'inviter sur un serveur privé.
 2. **Identifiant** : Discord, *Paramètres > Avancés > Mode développeur*, puis clic droit sur **son propre compte** (pas sur le bot) > *Copier l'identifiant de l'utilisateur*.
-3. **Portainer** : *Add stack > Repository*, `agent/compose.yml`, variables `AGENT_DISCORD_BOT_TOKEN` et `AGENT_DISCORD_USER_ID`.
+3. **Portainer** : *Add stack > Repository*, `agent/compose.yml`, variables `AGENT_DISCORD_BOT_TOKEN`, `AGENT_DISCORD_USER_ID` et `AGENT_DISCORD_CHANNEL_ID` (clic droit sur le salon > *Copier l'identifiant du salon*). Le bot doit pouvoir y voir le salon, écrire et lire l'historique.
 4. **Connexion**, une fois : `ssh -t s56c docker attach agent`. Choisir le thème, se connecter au compte Claude avec le lien affiché, accepter le dossier. Quitter avec **Ctrl+P puis Ctrl+Q** (Ctrl+C arrêterait l'agent).
-5. **Essai** : écrire au bot en message privé « combien de RAM libre ? ».
+5. **Essai** : écrire dans le salon, sans mention, « combien de RAM libre ? ». Le message privé marche aussi.
 
 - La connexion Claude est dans le volume `agent_home` : ne pas le sauvegarder ailleurs. Pour la couper : supprimer la stack et le volume, puis déconnecter la session dans les réglages du compte Claude.
 - Le conteneur a accès à Internet et, comme tout conteneur, aux ports ouverts de l'hôte. C'est l'absence d'outils qui le limite, pas le réseau.

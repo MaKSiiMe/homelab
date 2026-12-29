@@ -1,6 +1,6 @@
 name: agent
 
-# Agent Claude Code joignable en message privé sur Discord : lit Prometheus et Loki, diagnostique, propose. Voir README.
+# Agent Claude Code joignable sur Discord, dans un salon dédié ou en message privé : lit Prometheus et Loki, diagnostique, propose. Voir README.
 # - Aucun outil intégré (`--tools ""`) : ni terminal, ni fichiers, ni web. Il n'a que le serveur MCP « serveur »
 #   ci-dessous (GET uniquement, adresses fixes) et les outils du bot Discord. Tout le reste est refusé (dontAsk).
 # - Ni socket Docker, ni SSH, ni jeton GitHub. Aucun port publié.
@@ -61,7 +61,8 @@ services:
     cpus: 1.5
     labels:
       homelab.config-rev: "1"
-      homelab.discord-user: "${AGENT_DISCORD_USER_ID}"   # changer l'identifiant recrée le conteneur
+      homelab.discord-user: "${AGENT_DISCORD_USER_ID}"   # changer un identifiant recrée le conteneur
+      homelab.discord-salon: "${AGENT_DISCORD_CHANNEL_ID:-0}"
 
 configs:
   demarrer:
@@ -207,10 +208,11 @@ configs:
 
   discord_bot_token:
     content: ${AGENT_DISCORD_BOT_TOKEN:?jeton du bot Discord de l'agent}
-  # Seul ce compte est écouté, en message privé. Tout autre message est ignoré sans réponse.
+  # Seul ce compte est écouté, dans le salon dédié (sans mention) et en message privé. Le reste est ignoré.
+  # Salon non renseigné : « 0 » ne correspond à aucun salon, seuls les messages privés marchent.
   discord_acces:
     content: |
-      {"dmPolicy": "allowlist", "allowFrom": ["${AGENT_DISCORD_USER_ID:?identifiant Discord de Maxime}"], "groups": {}, "pending": {}}
+      {"dmPolicy": "allowlist", "allowFrom": ["${AGENT_DISCORD_USER_ID:?identifiant Discord de Maxime}"], "groups": {"${AGENT_DISCORD_CHANNEL_ID:-0}": {"requireMention": false, "allowFrom": ["${AGENT_DISCORD_USER_ID}"]}}, "pending": {}}
 
 volumes:
   agent_home:

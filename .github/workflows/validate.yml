@@ -128,7 +128,7 @@ jobs:
           lire() { jq -r ".configs.$1.content" "$RUNNER_TEMP/agent.json" | sed 's/\$\$/$/g'; }
           lire demarrer > "$RUNNER_TEMP/demarrer.sh"
           lire serveur_mcp > "$RUNNER_TEMP/serveur.mjs"
-          lire discord_acces | jq -e '.dmPolicy == "allowlist" and (.allowFrom | length) == 1'
+          lire discord_acces | jq -e '.dmPolicy == "allowlist" and (.allowFrom | length) == 1 and ([.groups[].allowFrom | length] == [1])'
           if grep -F '$$' "$RUNNER_TEMP/demarrer.sh"; then echo "::error::échappement inattendu"; exit 1; fi
           sh -n "$RUNNER_TEMP/demarrer.sh"
           echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node "$RUNNER_TEMP/serveur.mjs" \
